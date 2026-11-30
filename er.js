@@ -70,7 +70,7 @@ async function erLoad(){
   catch (e) { if (e.session) sessionLost(); return false; }       // older database without the feature: stay quiet
 }
 function erStatus(t){
-  const m = t.mine, todo = (t.jobs || []).filter(j => !j.done).length;
+  const m = t.mine, todo = t.returned ? 0 : (t.jobs || []).filter(j => !j.done).length;      // once answers are returned, marking is closed
   if (!m || !m.submitted) return t.stage === 'open' ? { pill: h('span', { class: 'pill redo' }, m && m.text ? 'Answer started' : 'Live now'), btn: m && m.text ? 'Continue' : 'Answer', rank: 0 }
     : { pill: h('span', { class: 'pill' }, 'Closed'), btn: 'View', rank: 3 };
   if (todo) return { pill: h('span', { class: 'pill redo' }, `${todo} answer${todo === 1 ? '' : 's'} to mark`), btn: 'Mark', rank: 0 };
@@ -115,10 +115,11 @@ function screenER(id){
   app.append(qCard);
   if (!m.submitted) return t.stage === 'open' ? erAnswer(t) : app.append(h('div', { class: 'card muted' }, 'Your teacher has closed this question, so answers can’t be handed in any more.'));
   // handed in: marking to do, then feedback or waiting
-  const jobs = t.jobs || [], next = jobs.find(j => !j.done);
+  const jobs = t.jobs || [], next = t.returned ? null : jobs.find(j => !j.done);
   if (next) return erMark(t, next);
   app.append(h('div', { class: 'card stack' }, h('h2', {}, 'Your answer'), h('p', { class: 'er-read' }, m.text)));
-  if (jobs.length) app.append(h('div', { class: 'card ok' }, `✓ You have marked ${jobs.length} answer${jobs.length === 1 ? '' : 's'}.`));
+  const marked = jobs.filter(j => j.done).length;
+  if (marked) app.append(h('div', { class: 'card ok' }, `✓ You have marked ${marked} answer${marked === 1 ? '' : 's'}.`));
   if (t.returned || t.claude) erFeedback(t);
   if (!t.returned) app.append(h('div', { class: 'card muted', role: 'status' }, jobs.length ? 'Waiting for your teacher to send your marked answer back.' : 'Handed in. Wait for your teacher: you may be given another student’s answer to mark.'));
   // keep checking for marking to do or feedback coming back
