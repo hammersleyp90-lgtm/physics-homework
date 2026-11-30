@@ -302,6 +302,7 @@ ol.trayl li > div:first-child{min-width:0}
 <script src="bank-thm.js"></script>
 <script src="bank-fmx.js"></script>
 <script src="bank-ast.js"></script>
+<script src="er.js"></script>
 <script src="config.js"></script>
 <script>
 'use strict';
@@ -490,7 +491,7 @@ let CURQ = 0;                                   // the question currently on scr
 // The page keeps everything it is allowed to see in DB, exactly as before. Saving works out which records changed
 // since the last successful save and sends only those. Students can only ever send their own work.
 const CFG = window.HW_CONFIG || {};
-let DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {} };
+let DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {}, er: {}, era: {} };
 let SESSION = null;                       // { kind: 'student' | 'staff', token }
 try { SESSION = JSON.parse(sessionStorage.getItem('hw-session') || 'null'); } catch (e) {}
 function setSession(x){ SESSION = x; try { x ? sessionStorage.setItem('hw-session', JSON.stringify(x)) : sessionStorage.removeItem('hw-session'); } catch (e) {} }
@@ -511,17 +512,20 @@ function rowsFromDB(){                    // every record as one row per (collec
   for (const id in DB.checks) for (const lg in DB.checks[id]) put('checks', id + '|' + lg, DB.checks[id][lg]);
   for (const id in DB.packs) put('packs', id, DB.packs[id]);
   for (const id in DB.custom) put('custom', id, DB.custom[id]);
+  for (const id in DB.er) put('er', id, DB.er[id]);        // live extended-response questions; students' answers ('era') are never sent from here
   return m;
 }
 let BASE = new Map(), LOADED_AT = 0;
 function dbFromRows(rows, staff){
-  DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {} };
+  DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {}, er: {}, era: {} };
   const work = [];
   (rows || []).forEach(r => { const d = r.d, k = r.k;
     if (r.c === 'classes') DB.classes[k] = d;
     else if (r.c === 'students') DB.students[k] = d;
     else if (r.c === 'packs') DB.packs[k] = d;
     else if (r.c === 'custom') DB.custom[k] = d;
+    else if (r.c === 'er') DB.er[k] = d;
+    else if (r.c === 'era'){ const i = k.lastIndexOf('|'); (DB.era[k.slice(0, i)] = DB.era[k.slice(0, i)] || {})[k.slice(i + 1)] = d; }
     else if (r.c === 'checks'){ const i = k.lastIndexOf('|'); (DB.checks[k.slice(0, i)] = DB.checks[k.slice(0, i)] || {})[k.slice(i + 1)] = d; }
     else if (r.c === 'work') work.push(r); });
   work.forEach(r => { const i = r.k.indexOf('|'), st = DB.students[r.k.slice(0, i)]; if (st) (st.work = st.work || {})[r.k.slice(i + 1)] = r.d; });
@@ -538,7 +542,7 @@ function saveFailed(failed){
   else if (toastEl){ toastEl.remove(); toastEl = null; }
 }
 function sessionLost(){
-  setSession(null); ME = null; STAFF = null; saveFailed(false); pending = false;
+  setSession(null); ME = null; STAFF = null; saveFailed(false); pending = false; erReset();
   screenLogin(); const e = document.querySelector('.login .err'); if (e) e.textContent = 'You were logged out. Log in again to carry on.';
 }
 async function sync(keepalive){
@@ -967,7 +971,7 @@ function screenList(){
   const mine = classesOf(ME);
   const forMe = (c, id) => c.assigned[id] && (!c.assigned[id].only || c.assigned[id].only.includes(ME.key));
   const set = [...new Set(mine.flatMap(c => Object.keys(c.assigned).filter(id => forMe(c, id))))].map(id => { const hw = getHW(id); if (!hw) return null; const a = mine.filter(c => forMe(c, id)).map(c => c.assigned[id].due); return { hw, due: a.filter(Boolean).sort()[0] || '' }; }).filter(Boolean);
-  app.append(topbar(whoAmI()), h('h1', {}, 'Your homework'));
+  app.append(topbar(whoAmI()), erHomeCard(), h('h1', {}, 'Your homework'));
   if (!set.length) app.append(h('div', { class: 'card muted' }, 'No homework has been set for your class yet.'));
   const rows = set.map(item => { setHW(item.hw); const w = workFor(ME); return Object.assign({ w, s: stats(w), total: TOTAL }, item); });
   const rank = r => r.w.submitted ? 2 : r.w.reopened ? 0 : 1;
@@ -1259,8 +1263,9 @@ function makeStaffLogin(name){
 }
 const pwProblem = (a, b) => a.length < 8 ? 'Use at least 8 characters for the password.' : a !== b ? 'The two passwords don’t match.' : '';
 async function logOut(){
-  stopExamWatch(); clearTimeout(saveTimer); await sync();
+  stopExamWatch(); erStop(); clearTimeout(saveTimer); await sync();
   if (toastEl && !confirmLeave()) return;
+  erReset();
   const t = SESSION && SESSION.token; setSession(null); ME = null; STAFF = null; saveFailed(false); pending = false;
   dbFromRows([]); if (t) rpc('hw_logout', { p_token: t }).catch(() => {});
   screenLogin();
@@ -1482,6 +1487,7 @@ function screenClass(cls){
     h('span', {}, 'When I set a class homework, add a recap for each student: 2–3 questions from earlier topics, chosen from their weakest. It has the same due date and shows next to the homework.')));
   if (ids.length) hwCard.append(h('p', { class: 'muted', style: 'margin:0;font-size:.92rem' }, 'Unsetting a homework hides it from students but keeps their work.'));
   app.append(hwCard);
+  app.append(erClassCard(cls));
   if (indiv.length){
     const tb = h('tbody');
     indiv.sort((a, b) => (DB.students[cls.assigned[a].only[0]] || {}).name > (DB.students[cls.assigned[b].only[0]] || {}).name ? 1 : -1).forEach(id => {
@@ -1543,7 +1549,7 @@ function screenClass(cls){
     h('p', { class: 'muted', style: 'margin:0;font-size:.92rem' }, 'A student in two classes keeps one login and PIN and sees the homework from both.')));
 
   app.append(h('div', {}, twoClick('Delete this class', 'Click again to delete. Students who are only in this class are deleted with their work', () => {
-    classStudents(cls).forEach(st => removeFrom(st, cls));
+    erRemoveClass(cls); classStudents(cls).forEach(st => removeFrom(st, cls));
     delete DB.classes[cls.id]; save(true); screenTeacher(); }, { class: 'linkbtn del' })));
 }
 
