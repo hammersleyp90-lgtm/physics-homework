@@ -284,6 +284,7 @@ ol.trayl li > div:first-child{min-width:0}
 .gb{display:flex;gap:.35rem;align-items:center}
 .exam-rules ul{margin:0;padding-left:1.2rem;display:grid;gap:.35rem}
 .todo{margin:.2rem 0 0;padding-left:1.2rem;display:grid;gap:.15rem}
+.setfor{border-top:1px solid var(--line,#d6dde8);padding-top:.6rem}
 </style>
 </head>
 <body>
@@ -1587,9 +1588,16 @@ function bankPicker(cls){
   const mixHW = p => withWhy(buildHW('tmp', p.title, INTRO(fmtMins(p.mix.total * MIN_PER_MARK)), p.mix.items.map(it => getQ(it.sub, it.code))), p.items);
   const already = p => p.pack ? !!cls.assigned[getHW(p.pack).id]
     : Object.keys(cls.assigned).some(id => DB.custom[id] && DB.custom[id].title === p.title && JSON.stringify(DB.custom[id].items.map(x => x.code)) === JSON.stringify(p.items.map(x => x.code)));
-  const setBtn = h('button', { type: 'button', class: 'primary', onclick: () => { const p = plan(); if (!p) return; if (exOn.checked) return setExam(p); if (already(p)) return;
-    if (p.pack){ const hw = getHW(p.pack); cls.assigned[hw.id] = { due: '' }; DB.packs[hw.id] = hw.codes; afterClassSet(cls, hw.id); }
-    else afterClassSet(cls, createCustom(cls, p.title, p.items, null, 'mixed'));
+  let pickerReady = false;
+  const picker = classPicker(cls, { onChange: () => { if (pickerReady) update(); } });
+  const setBtn = h('button', { type: 'button', class: 'primary', onclick: () => { const p = plan(); if (!p) return; if (exOn.checked) return setExam(p);
+    const targets = picker.classes(); if (!targets.length) return;
+    const home = targets.includes(cls) ? cls : targets[0];
+    if (targets.length === 1 && already(p) && home === cls) return;
+    let id;
+    if (p.pack){ const hw = getHW(p.pack); id = hw.id; DB.packs[id] = hw.codes; if (!home.assigned[id]) home.assigned[id] = { due: '' }; }
+    else id = createCustom(home, p.title, p.items, null, 'mixed');
+    setForClasses(home, id, targets, picker.due());
     save(true); screenClass(cls); } }, 'Set for this class');
   const prevBtn = h('button', { type: 'button', class: 'ghost', onclick: () => { const p = plan(); if (p) screenPreview(cls, p.pack ? getHW(p.pack) : mixHW(p)); } }, 'Preview questions and mark schemes');
   function update(){
@@ -1615,7 +1623,8 @@ function bankPicker(cls){
       info.textContent = `Mixed homework: ${g.items.length} questions · ${g.total} marks from ${p.topics.length} sub-topics` + (g.links ? ` · ${g.links} linking question${g.links > 1 ? 's' : ''}` : '');
       if (g.missing.length){ warn.hidden = false; warn.textContent = `This length is too short to include every ticked sub-topic. It leaves out ${g.missing.length <= 4 ? g.missing.map(topicName).join(', ') : `${g.missing.length} of the ${p.topics.length}`}. Choose a longer homework or tick fewer.`; }
     }
-    const has = already(p); setBtn.disabled = has; setBtn.textContent = has ? 'Already set for this class' : 'Set for this class';
+    const many = picker.classes().length, none = !many, has = many === 1 && picker.classes()[0] === cls && already(p);
+    setBtn.disabled = has || none; setBtn.textContent = none ? 'Tick a class' : has ? 'Already set for this class' : many > 1 ? `Set for ${many} classes` : picker.classes()[0] === cls ? 'Set for this class' : `Set for ${picker.classes()[0].name}`;
     if (typeof examUpdate === 'function') examUpdate(p);
   }
   // ---- timed exam options ----
@@ -1636,12 +1645,12 @@ function bankPicker(cls){
     exShufL, exBookL, exLeaveL,
     h('div', {}, h('span', { class: 'lab' }, 'Approximate grade boundaries (% of marks)'), h('div', { class: 'io-row' }, ...GRADES.map(([g], i) => h('label', { class: 'gb' }, h('b', {}, g), gIn[i])))),
     h('p', { class: 'muted', style: 'margin:0;font-size:.92rem' }, 'Set from the average of AQA A-level Physics overall boundaries for June 2024, 2025 and 2026. Change them if you like.'), exErr);
-  exOn.addEventListener('change', () => { exBox.hidden = !exOn.checked; update(); });
+  exOn.addEventListener('change', () => { exBox.hidden = !exOn.checked; const d = picker.el.querySelector('#set-due'); if (d) d.closest('.io-row').style.display = exOn.checked ? 'none' : ''; update(); });
   function examUpdate(p){
     if (!p) return;
     const total = p.pack ? getHW(p.pack).total : p.mix.total;
     if (!exMins.dataset.touched) exMins.value = Math.max(5, Math.ceil(total * 1.4 / 5) * 5);   // AQA papers allow about 1.4 minutes per mark
-    if (exOn.checked){ setBtn.disabled = false; setBtn.textContent = 'Set exam for this class'; }
+    if (exOn.checked){ const many = picker.classes().length; setBtn.disabled = !many; setBtn.textContent = !many ? 'Tick a class' : many > 1 ? `Set exam for ${many} classes` : 'Set exam for this class'; }
   }
   function setExam(p){
     exErr.textContent = '';
@@ -1654,14 +1663,17 @@ function bankPicker(cls){
     const src = p.pack ? getHW(p.pack) : null;
     const items = src ? src.questions.map(Q => ({ sub: Q.sub, code: Q.code })) : p.items.map(x => ({ sub: x.sub, code: x.code }));
     const name = (src ? src.title : p.title).split(' · ').filter(x => !/\b(minutes?|hours?)\b/.test(x)).join(' · ');   // the pack's homework length means nothing in an exam
-    const id = createCustom(cls, `Exam: ${name} · ${m} minutes`, items, null, 'exam');
-    cls.assigned[id] = { due: exCloses.value.slice(0, 10), exam: { opens: o.toISOString(), closes: c.toISOString(), minutes: m, shuffle: exShuf.checked, booklet: exBook.checked, logLeave: exLeave.checked, bounds } };
+    const targets = picker.classes(); if (!targets.length) return exErr.textContent = 'Tick at least one class.';
+    const home = targets.includes(cls) ? cls : targets[0];
+    const id = createCustom(home, `Exam: ${name} · ${m} minutes`, items, null, 'exam');
+    home.assigned[id] = { due: exCloses.value.slice(0, 10), exam: { opens: o.toISOString(), closes: c.toISOString(), minutes: m, shuffle: exShuf.checked, booklet: exBook.checked, logLeave: exLeave.checked, bounds } };
+    setForClasses(home, id, targets, '');
     save(true); screenClass(cls);
   }
-  [sizeSel, packSel].forEach(x => x.addEventListener('change', update)); update();
+  [sizeSel, packSel].forEach(x => x.addEventListener('change', update)); pickerReady = true; update();
   return h('div', { class: 'card stack' }, h('h2', {}, 'Set homework from the question bank'),
     h('div', { class: 'pick' }, h('div', {}, h('span', { class: 'lab', id: 'bk-topic-lab' }, 'Topics'), dd), h('div', {}, h('label', { class: 'lab', for: 'bk-size' }, 'Length'), sizeSel), h('div', {}, h('label', { class: 'lab', for: 'bk-pack' }, 'Pack'), packSel)),
-    info, warn, h('label', { for: 'ex-on', class: 'tickrow' }, exOn, h('span', {}, h('b', {}, 'Set as a timed exam'), ' instead of homework')), exBox, h('div', { class: 'io-row' }, setBtn, prevBtn),
+    info, warn, h('label', { for: 'ex-on', class: 'tickrow' }, exOn, h('span', {}, h('b', {}, 'Set as a timed exam'), ' instead of homework')), exBox, picker.el, h('div', { class: 'io-row' }, setBtn, prevBtn),
     h('p', { class: 'muted', style: 'margin:0;font-size:.92rem' }, 'Tick one topic or sub-topic for a standard pack, or several to mix them: the homework takes about the same number of questions from each, plus any questions that link them. Lengths allow about 1.5 minutes per mark, which includes the time students spend marking and correcting. Packs A to E are different sets of questions for the same choice and length.'));
 }
 
@@ -1884,11 +1896,45 @@ function afterClassSet(cls, mainId){             // call once a class-wide homew
   RECAPMSG = n ? `Added a recap to the homework for ${n} student${n === 1 ? '' : 's'}: 2–3 questions each from earlier topics, weakest first.` : cls.recap === false ? '' : 'No recap added: the class needs some marked homework on other topics first.';
 }
 let RECAPMSG = '';
+/* ---- set one homework for several classes at once ---- */
+// tick boxes for every class this teacher can set work for (this one ticked), plus one due date for all of them
+function classPicker(cls, opts){
+  opts = opts || {};
+  const all = myClasses().slice().sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+  const boxes = all.map(c => [c, h('input', { type: 'checkbox', id: 'for-' + c.id, checked: c.id === cls.id })]);
+  const due = opts.noDue ? null : h('input', { class: 'inp', type: 'date', id: 'set-due', style: 'width:auto' });
+  const note = h('span', { class: 'muted', style: 'font-size:.92rem' });
+  const upd = () => { const n = boxes.filter(([, b]) => b.checked).length; note.textContent = n > 1 ? `${n} classes` : ''; if (opts.onChange) opts.onChange(n); };
+  boxes.forEach(([, b]) => b.addEventListener('change', upd));
+  const el = h('div', { class: 'stack setfor' },
+    all.length > 1 ? h('div', {}, h('span', { class: 'lab' }, 'Set for'), h('div', { class: 'io-row', style: 'gap:.3rem 1rem' }, ...boxes.map(([c, b]) => h('label', { for: b.id, class: 'tickrow' }, b, h('span', {}, c.name))), note)) : null,
+    due ? h('div', { class: 'io-row' }, h('label', { class: 'lab', for: 'set-due', style: 'margin:0' }, 'Due date'), due, h('span', { class: 'muted', style: 'font-size:.92rem' }, all.length > 1 ? 'optional · the same for every class ticked · you can change it per class afterwards' : 'optional · you can change it afterwards')) : null);
+  upd();
+  return { el, classes: () => boxes.filter(([, b]) => b.checked).map(([c]) => c), due: () => (due ? due.value : '') };
+}
+// give a homework that is already set for `cls` to other classes too: same questions, each class keeps its own due date
+// (and exam times), recaps are added per class, and a class that already has it is left alone
+function setForClasses(cls, id, others, due){
+  const base = cls.assigned[id]; if (!base) return;
+  if (due && !base.exam) base.due = due;
+  const done = [cls], skipped = [], recap = []; let first = '';
+  const msg = c => { RECAPMSG = ''; if (!base.exam) afterClassSet(c, id); if (c === cls) first = RECAPMSG; if (RECAPMSG && !/^No recap/.test(RECAPMSG)) recap.push(`${c.name}: ${RECAPMSG.replace(/^Added a recap to the homework for /, '').replace(/:.*$/, '')}`); };
+  msg(cls);
+  others.filter(c => c.id !== cls.id).forEach(c => {
+    if (c.assigned[id]){ skipped.push(c.name); return; }
+    c.assigned[id] = JSON.parse(JSON.stringify(Object.assign({}, base, { only: undefined })));
+    done.push(c); msg(c);
+  });
+  RECAPMSG = done.length === 1 ? first + (skipped.length ? ` Already set for ${skipped.join(', ')}, so left as it was.` : '')
+    : `Set for ${done.map(c => c.name).join(', ')}.` + (skipped.length ? ` Already set for ${skipped.join(', ')}, so left as it was.` : '')
+      + (recap.length ? ` Recaps added (${recap.join('; ')}), 2–3 questions each from earlier topics.` : '');
+}
 const topicNamesOf = items => [...new Set(items.map(it => topicName(it.code.replace(/\d+-\d+$/, ''))))];
 
 /* ---- a homework generated from several chosen sub-topics ---- */
 const MIX = { topics: [], min: 60, links: true, roll: 1 };
 function screenMix(cls){
+  const mixPick = classPicker(cls);              // which classes to set it for, kept while the questions are redrawn
   app.replaceChildren(); window.scrollTo(0, 0);
   app.append(tbar('Mixed homework', () => screenClass(cls), '← ' + cls.name), h('h1', {}, 'Mix sub-topics into a homework'),
     h('p', { class: 'muted', style: 'margin:0;max-width:70ch' }, 'Tick the sub-topics you want, from one topic or several. The homework takes about the same number of questions from each, and starts from any questions in the bank that link your chosen sub-topics together.'));
@@ -1920,8 +1966,10 @@ function screenMix(cls){
       h('ul', { class: 'mixsum' }, topics.map(t => h('li', {}, `${topicName(t)}: ${g.count[t]} question${g.count[t] === 1 ? '' : 's'}`))),
       g.missing.length ? h('p', { class: 'warn', style: 'margin:0' }, `This length is too short to include every sub-topic. Choose a longer homework or fewer sub-topics to cover ${g.missing.map(topicName).join(', ')}.`) : null,
       h('ol', { class: 'trayl' }, qs.map((q, i) => h('li', {}, h('div', {}, h('b', {}, `${i + 1}. ${q.topicName}`), h('span', { class: 'muted' }, ` · type ${q.id} · ${q.marks} marks`), h('div', { class: 'muted trunc' }, plainText(q.stem)), g.items[i].why ? h('div', { class: 'why-s' }, g.items[i].why) : null)))),
+      mixPick.el,
       h('div', { class: 'io-row' },
-        h('button', { type: 'button', class: 'primary', onclick: () => { const d = draft(); afterClassSet(cls, createCustom(cls, d.title, d.items, null, 'mixed')); save_(); screenClass(cls); } }, 'Set for this class'),
+        h('button', { type: 'button', class: 'primary', onclick: () => { const d = draft(), targets = mixPick.classes(); if (!targets.length) return; const home = targets.includes(cls) ? cls : targets[0];
+          setForClasses(home, createCustom(home, d.title, d.items, null, 'mixed'), targets, mixPick.due()); save_(); screenClass(cls); } }, 'Set'),
         h('button', { type: 'button', class: 'ghost', onclick: () => { const d = draft(); screenPreview(cls, withWhy(buildHW('tmp', d.title, INTRO(fmtMins(g.total * MIN_PER_MARK)), qs.map(q => q)), d.items), () => screenMix(cls)); } }, 'Preview questions and mark schemes'),
         h('button', { type: 'button', class: 'ghost', onclick: () => screenBuilder(cls, draft()) }, 'Edit questions'),
         h('button', { type: 'button', class: 'ghost', onclick: () => { MIX.roll++; draw(); } }, 'Different questions'))].filter(Boolean));
@@ -1931,6 +1979,7 @@ function screenMix(cls){
 
 const BLD = { sub: 'MF', topic: 'FW' };
 function screenBuilder(cls, draft){
+  if (BLD.pick && BLD.pickFor !== cls.id) BLD.pick = null; BLD.pickFor = cls.id;   // ticks belong to the class the builder was opened from
   draft = draft || { title: '', target: 6, items: [] };
   draft.seeds = draft.seeds || {};
   app.replaceChildren(); window.scrollTo(0, 0);
@@ -1993,11 +2042,13 @@ function screenBuilder(cls, draft){
     const qs = draft.items.map(it => getQ(it.sub, it.code)), marks = qs.reduce((a, q) => a + q.marks, 0);
     const move = (i, d) => { const it = draft.items.splice(i, 1)[0]; draft.items.splice(i + d, 0, it); refresh(); };
     const due = h('input', { class: 'inp', type: 'date', style: 'width:auto', 'aria-label': 'Due date' });
+    if (!forStu && !BLD.pick) BLD.pick = classPicker(cls);
     const setBtn = h('button', { type: 'button', class: 'primary', disabled: !draft.items.length, onclick: () => {
       const t = draft.title.trim() || (forStu ? 'Improvement homework: ' : 'Custom homework: ') + topicNamesOf(draft.items).join(', ');
-      const id = createCustom(cls, t, draft.items, forStu ? [forStu.key] : null, draft.kind || (forStu ? 'improve' : 'custom'));
-      cls.assigned[id].due = due.value; if (!forStu) afterClassSet(cls, id); save_(); screenClass(cls);
-    } }, forStu ? `Set for ${forStu.name}` : 'Set for this class');
+      if (forStu){ const id = createCustom(cls, t, draft.items, [forStu.key], draft.kind || 'improve'); cls.assigned[id].due = due.value; save_(); screenClass(cls); return; }
+      const targets = BLD.pick.classes(); if (!targets.length) return; const home = targets.includes(cls) ? cls : targets[0];
+      const id = createCustom(home, t, draft.items, null, draft.kind || 'custom'); setForClasses(home, id, targets, BLD.pick.due()); BLD.pick = null; save_(); screenClass(cls);
+    } }, forStu ? `Set for ${forStu.name}` : 'Set');
     tray.replaceChildren(h('div', { class: 'hw-row' }, h('h2', {}, 'Your homework'),
       h('span', { class: 'muted' }, `${draft.items.length} of ${draft.target} questions · ${marks} marks · about ${fmtMins(marks * MIN_PER_MARK)}`)));
     if (!draft.items.length) tray.append(h('p', { class: 'muted', style: 'margin:0' }, 'No questions yet. Choose a sub-topic below and add questions.'));
@@ -2008,9 +2059,10 @@ function screenBuilder(cls, draft){
         h('button', { type: 'button', class: 'tool', onclick: () => { draft.items.splice(i, 1); refresh(); } }, 'Remove'))))));
     if (draft.items.length > draft.target) tray.append(h('p', { class: 'err', style: 'margin:0' }, `There are more questions than the number you chose. Remove ${draft.items.length - draft.target} or increase the number.`));
     else if (full()) tray.append(h('p', { class: 'ok', style: 'margin:0' }, 'Your homework is full. Increase the number of questions to add more.'));
+    if (draft.items.length && !forStu) tray.append(BLD.pick.el);
     if (draft.items.length) tray.append(h('div', { class: 'io-row' },
       h('button', { type: 'button', class: 'ghost', onclick: () => screenPreview(cls, withWhy(buildHW('tmp', draft.title || 'Custom homework', INTRO(fmtMins(marks * MIN_PER_MARK)), qs), draft.items), () => screenBuilder(cls, draft)) }, 'Preview with mark schemes'),
-      h('span', { class: 'muted' }, 'Due'), due, setBtn));
+      ...(forStu ? [h('span', { class: 'muted' }, 'Due'), due] : []), setBtn));
   }
   function refresh(){ drawTray(); drawList(); }
   refresh();
