@@ -23,7 +23,7 @@ create table if not exists hw.staff (
   created     timestamptz not null default now()
 );
 create table if not exists hw.rows (
-  coll    text not null check (coll in ('classes', 'students', 'work', 'checks', 'packs', 'custom')),
+  coll    text not null check (coll in ('classes', 'students', 'work', 'checks', 'packs', 'custom', 'er', 'era')),
   key     text not null,
   data    jsonb not null,
   updated timestamptz not null default now(),
@@ -44,6 +44,9 @@ create table if not exists hw.settings (
   k text primary key,
   v text not null
 );
+-- databases created before live extended-response questions: allow their two record types
+alter table hw.rows drop constraint if exists rows_coll_check;
+alter table hw.rows add constraint rows_coll_check check (coll in ('classes', 'students', 'work', 'checks', 'packs', 'custom', 'er', 'era'));
 alter table hw.staff    enable row level security;
 alter table hw.rows     enable row level security;
 alter table hw.sessions enable row level security;
@@ -263,6 +266,134 @@ begin
   return jsonb_build_object('started', st, 'ends', en, 'now', now());
 end $$;
 
+-- live extended-response questions ---------------------------------------
+-- 'er' rows hold a question the teacher set for one class (key = task id). 'era' rows hold one student's answer and the
+-- peer reviews of it (key = task id | student login). Claude's marking is a 'checks' row with the same key.
+-- Students never read these rows directly: hw_er_load gives each student their own answer, the anonymous answers they
+-- have been dealt to mark, and (only once the teacher returns the work) the reviews of their own answer without names.
+
+-- the task, if it was set for one of this student's classes
+create or replace function hw.er_task_for(l text, p_task text) returns jsonb
+language sql security definer set search_path = '' as $$
+  select t.data from hw.rows t, hw.rows s
+   where t.coll = 'er' and t.key = p_task and s.coll = 'students' and s.key = l
+     and coalesce(s.data -> 'classIds', '[]'::jsonb) ? (t.data ->> 'cls');
+$$;
+
+-- what one student may see of one task
+create or replace function hw.er_view(l text, t jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare id text := t ->> 'id'; mine jsonb; sub boolean; ret boolean := (t ->> 'returned') is not null;
+        jobs jsonb := '[]'::jsonb; rd record; author text; ans jsonb; rev jsonb; res jsonb;
+begin
+  select x.data into mine from hw.rows x where x.coll = 'era' and x.key = id || '|' || l;
+  sub := (mine ->> 'submitted') is not null;
+  for rd in select e.value as v, (e.ordinality - 1)::int as i
+              from jsonb_array_elements(case when jsonb_typeof(t -> 'rounds') = 'array' then t -> 'rounds' else '[]'::jsonb end) with ordinality e loop
+    author := rd.v -> 'pairs' ->> l;
+    if author is not null then
+      ans := null; rev := null;
+      select x.data into ans from hw.rows x where x.coll = 'era' and x.key = id || '|' || author;
+      select v into rev from jsonb_array_elements(coalesce(ans -> 'reviews', '[]'::jsonb)) v
+       where v ->> 'by' = l and (v ->> 'round')::int = rd.i limit 1;
+      jobs := jobs || jsonb_build_array(jsonb_build_object('round', rd.i, 'text', coalesce(ans ->> 'text', ''), 'done', rev - 'by'));
+    end if;
+  end loop;
+  res := (t - 'rounds' - 'ms' - 'look' - 'exemplar' - 'by' - 'claude')
+      || jsonb_build_object('mine', case when mine is null then null else mine - 'reviews' end, 'jobs', jobs);
+  -- the mark scheme, things to look for and exemplar only appear once this student has handed in and has marking to do or has it back
+  if sub and (ret or jsonb_array_length(jobs) > 0) then
+    res := res || jsonb_build_object('ms', t -> 'ms', 'look', t -> 'look', 'exemplar', t -> 'exemplar');
+  end if;
+  if sub and ret then
+    res := res || jsonb_build_object('reviews', (select coalesce(jsonb_agg(v - 'by' order by (v ->> 'round')::int, v ->> 'at'), '[]'::jsonb)
+                                                    from jsonb_array_elements(coalesce(mine -> 'reviews', '[]'::jsonb)) v));
+  end if;
+  if sub and coalesce((t ->> 'claudeOut')::boolean, false) then
+    res := res || jsonb_build_object('claude', (select c.data - 'sig' from hw.rows c where c.coll = 'checks' and c.key = id || '|' || l));
+  end if;
+  return res;
+end $$;
+
+create or replace function public.hw_er_load(p_token text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare l text := hw.who(p_token, 'student');
+begin
+  return jsonb_build_object('now', now(), 'tasks', coalesce((
+    select jsonb_agg(hw.er_view(l, t.data) order by t.data ->> 'created' desc)
+      from hw.rows t, hw.rows s
+     where t.coll = 'er' and s.coll = 'students' and s.key = l
+       and coalesce(s.data -> 'classIds', '[]'::jsonb) ? (t.data ->> 'cls')), '[]'::jsonb));
+end $$;
+
+-- save a draft (p_final false) or hand the answer in (p_final true). Once handed in it cannot be changed.
+create or replace function public.hw_er_submit(p_token text, p_task text, p_text text, p_hints jsonb, p_final boolean) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare l text := hw.who(p_token, 'student'); t jsonb := hw.er_task_for(l, p_task); old jsonb; nw jsonb;
+begin
+  if t is null then raise exception 'not_assigned'; end if;
+  if length(coalesce(p_text, '')) > 8000 then raise exception 'too_big'; end if;
+  select x.data into old from hw.rows x where x.coll = 'era' and x.key = p_task || '|' || l for update;
+  if (old ->> 'submitted') is not null then return jsonb_build_object('error', 'submitted'); end if;
+  if coalesce(t ->> 'stage', 'open') <> 'open' then return jsonb_build_object('error', 'closed'); end if;
+  if coalesce(p_final, false) and length(trim(coalesce(p_text, ''))) < 1 then return jsonb_build_object('error', 'empty'); end if;
+  nw := coalesce(old, '{}'::jsonb) || jsonb_build_object('text', coalesce(p_text, ''),
+          'hints', case when jsonb_typeof(p_hints) = 'array' then p_hints else '[]'::jsonb end,
+          'started', coalesce(old -> 'started', to_jsonb(now())), 'saved', now(),
+          'submitted', case when coalesce(p_final, false) then to_jsonb(now()) else null end);
+  insert into hw.rows (coll, key, data) values ('era', p_task || '|' || l, nw)
+  on conflict (coll, key) do update set data = excluded.data, updated = now();
+  return jsonb_build_object('ok', true, 'submitted', nw -> 'submitted');
+end $$;
+
+-- a peer review of the answer this student was dealt in one round. The server works out whose answer it is.
+create or replace function public.hw_er_review(p_token text, p_task text, p_round int, p_review jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare l text := hw.who(p_token, 'student'); t jsonb := hw.er_task_for(l, p_task); author text; ans jsonb; rv jsonb; mk int;
+begin
+  if t is null then raise exception 'not_assigned'; end if;
+  if p_review is null or jsonb_typeof(p_review) <> 'object' or octet_length(p_review::text) > 20000 then raise exception 'bad_data'; end if;
+  if p_round is null or p_round < 0 then return jsonb_build_object('error', 'not_yours'); end if;      -- a negative index would count from the end
+  author := t -> 'rounds' -> p_round -> 'pairs' ->> l;
+  if author is null then return jsonb_build_object('error', 'not_yours'); end if;
+  if (t ->> 'returned') is not null then return jsonb_build_object('error', 'closed'); end if;
+  select x.data into ans from hw.rows x where x.coll = 'era' and x.key = p_task || '|' || author for update;
+  if ans is null then return jsonb_build_object('error', 'not_yours'); end if;
+  -- the answers were dealt again while this student was marking: don't attach their marking to a different answer
+  if p_review ? 'of' and (p_review ->> 'of') is distinct from coalesce(ans ->> 'text', '') then return jsonb_build_object('error', 'moved'); end if;
+  mk := greatest(0, least(coalesce((t ->> 'marks')::int, 0), coalesce(round((p_review ->> 'mark')::numeric)::int, 0)));
+  rv := jsonb_build_object('by', l, 'round', p_round, 'mark', mk,
+          'ticks', case when jsonb_typeof(p_review -> 'ticks') = 'array' then p_review -> 'ticks' else '[]'::jsonb end,
+          'look', case when jsonb_typeof(p_review -> 'look') = 'array' then p_review -> 'look' else '[]'::jsonb end,
+          'www', left(coalesce(p_review ->> 'www', ''), 1500), 'ebi', left(coalesce(p_review ->> 'ebi', ''), 1500), 'at', now());
+  ans := jsonb_set(ans, '{reviews}', (select coalesce(jsonb_agg(v), '[]'::jsonb) from jsonb_array_elements(coalesce(ans -> 'reviews', '[]'::jsonb)) v
+                                       where not (v ->> 'by' = l and (v ->> 'round')::int = p_round)) || jsonb_build_array(rv));
+  update hw.rows set data = ans, updated = now() where coll = 'era' and key = p_task || '|' || author;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- teacher's live view of one task: the answers, reviews and Claude's marking, without reloading everything else
+create or replace function public.hw_er_staff(p_token text, p_task text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare l text := hw.who(p_token, 'staff');
+begin
+  return jsonb_build_object('now', now(), 'rows', coalesce((
+    select jsonb_agg(jsonb_build_object('c', r.coll, 'k', r.key, 'd', r.data)) from hw.rows r
+     where (r.coll = 'er' and r.key = p_task)
+        or (r.coll in ('era', 'checks') and left(r.key, length(p_task) + 1) = p_task || '|')), '[]'::jsonb));
+end $$;
+
+-- delete a task with every answer, review and Claude mark that belongs to it
+create or replace function public.hw_er_remove(p_token text, p_task text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare l text := hw.who(p_token, 'staff');
+begin
+  if l = '_checker' or coalesce(p_task, '') not like 'ER.%' then raise exception 'not_allowed'; end if;
+  delete from hw.rows r where (r.coll = 'er' and r.key = p_task)
+     or (r.coll in ('era', 'checks') and left(r.key, length(p_task) + 1) = p_task || '|');
+  return jsonb_build_object('ok', true);
+end $$;
+
 -- teachers -------------------------------------------------------------
 
 create or replace function public.hw_setup_admin(p_code text, p_login text, p_name text, p_pw text) returns jsonb
@@ -318,6 +449,7 @@ begin
   end if;
   insert into hw.rows (coll, key, data)
   select x ->> 'c', x ->> 'k', x -> 'd' from jsonb_array_elements(coalesce(p_put, '[]'::jsonb)) x
+   where x ->> 'c' <> 'era'      -- students' extended-response answers are only written by the hw_er_* functions
   on conflict (coll, key) do update set data = excluded.data, updated = now();
   delete from hw.rows r using jsonb_array_elements(coalesce(p_del, '[]'::jsonb)) x
    where r.coll = x ->> 'c' and r.key = x ->> 'k';
@@ -409,7 +541,9 @@ begin
     'hw_setup_admin(text, text, text, text)', 'hw_staff_login(text, text)', 'hw_staff_load(text)',
     'hw_staff_sync(text, jsonb, jsonb)', 'hw_staff_password(text, text, text)',
     'hw_staff_create(text, text, text, text, boolean)', 'hw_staff_reset(text, text, text)',
-    'hw_staff_set_admin(text, text, boolean)', 'hw_staff_delete(text, text)', 'hw_checker_login(text)', 'hw_exam_start(text, text)'] loop
+    'hw_staff_set_admin(text, text, boolean)', 'hw_staff_delete(text, text)', 'hw_checker_login(text)', 'hw_exam_start(text, text)',
+    'hw_er_load(text)', 'hw_er_submit(text, text, text, jsonb, boolean)', 'hw_er_review(text, text, integer, jsonb)',
+    'hw_er_staff(text, text)', 'hw_er_remove(text, text)'] loop
     execute format('revoke all on function public.%s from public', f);
     execute format('grant execute on function public.%s to anon, authenticated', f);
   end loop;

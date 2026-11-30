@@ -12,3 +12,16 @@ classes and accounts stored in a Supabase database.
 ## Question generators
 
 `generators/` holds the stand-alone A-level question generators (one HTML page per topic) with a links page at `generators/index.html`, so students can open them in any browser, including on iPads.
+
+## Live extended-response questions
+
+`er.js` adds a section for written (non-calculation) questions set live in a lesson. From a class page the teacher sets one
+question with a mark scheme and chooses the support students get: an answer structure, points to make, key words, sentence
+starters (each shown from the start or as a hint they can open) and a writing coach. Students hand in; the teacher can then
+
+- deal the answers out at random for anonymous peer marking against the mark scheme, among students who handed in, as many rounds as wanted;
+- ask Claude to mark them and write feedback (in the 11pm check, or by copy and paste during the lesson);
+- return the marked answers, with the mark scheme and exemplar.
+
+It needs the `hw_er_*` functions in `supabase/schema.sql`. After updating the site, run that file once in the Supabase SQL
+editor (it is safe to run again and keeps existing work). Until then the class page says the step is still needed and nothing else changes.

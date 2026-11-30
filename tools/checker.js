@@ -30,9 +30,18 @@ window.hwChecker = {
       });
       if (Object.keys(need).length) jobs.push({ cls: cls.id, className: cls.name, hw: id, title: hw.title, need });
     }
+    // live extended-response questions the teacher asked Claude to mark: answers handed in and not yet marked (or changed since)
+    for (const t of Object.values(DB.er || {})){
+      const cls = DB.classes[t.cls]; if (!cls || !t.claude) continue;
+      const rows = (DB.era || {})[t.id] || {}, need = {};
+      classStudents(cls).forEach(st => { const a = rows[st.key]; if (!a || !a.submitted) return;
+        const k = (DB.checks[t.id] || {})[st.key]; if (!k || k.sig !== erSig(a.text || '')) need[st.key] = ['answer']; });
+      if (Object.keys(need).length) jobs.push({ type: 'er', cls: cls.id, className: cls.name, hw: t.id, title: 'Extended response: ' + t.title, need });
+    }
     return jobs;
   },
   exportJob(job){
+    if (job.type === 'er') return { data: erClaudeExport(DB.er[job.hw], Object.keys(job.need)), sigs: {} };
     const cls = DB.classes[job.cls]; setHW(getHW(job.hw));
     const full = JSON.parse(exportJSON(cls));
     full.students = full.students.filter(s => job.need[s.login]).map(s => {
@@ -46,6 +55,14 @@ window.hwChecker = {
   async importResults(list){
     let n = 0; const problems = [];
     for (const { job, sigs, result } of list){
+      if (job.type === 'er'){
+        const t = (DB.er || {})[job.hw]; if (!t){ problems.push(job.title + ': question no longer set'); continue; }
+        const r = erClaudeImport(t, result, Object.keys(job.need));
+        if (!r){ problems.push(job.title + ': results missing or for another question'); continue; }
+        const want = Object.keys(job.need).length;
+        if (r.n < want) problems.push(`${job.className} · ${job.title}: ${want - r.n} of ${want} answers had no result`);
+        n += r.n; continue;
+      }
       const cls = DB.classes[job.cls], hw = getHW(job.hw);
       if (!cls || !hw){ problems.push(job.hw + ': homework no longer set'); continue; }
       setHW(hw);
