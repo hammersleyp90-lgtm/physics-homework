@@ -25,3 +25,8 @@ starters (each shown from the start or as a hint they can open) and a writing co
 
 It needs the `hw_er_*` functions in `supabase/schema.sql`. After updating the site, run that file once in the Supabase SQL
 editor (it is safe to run again and keeps existing work). Until then the class page says the step is still needed and nothing else changes.
+
+`er-bank.js` is the question bank for this section: 97 original questions across ten topics, each with a mark scheme,
+exemplar answer, answer structure, points to make, key words and sentence starters. Each names the AQA past-paper
+question it is modelled on. On the set-question page the teacher picks a topic, presses Use, chooses a support level
+and sets it live; everything can be edited first.

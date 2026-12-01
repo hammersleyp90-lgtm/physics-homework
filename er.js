@@ -53,6 +53,12 @@ const erLines = t => String(t || '').split('\n').map(x => x.trim()).filter(Boole
 const erSentences = t => String(t || '').split(/[.!?]+(?:\s|$)/).filter(x => x.trim().length > 2).length;
 const erWords = t => (String(t || '').trim().match(/\S+/g) || []).length;
 const erHasWord = (text, w) => w.split('/').some(a => a.trim() && text.toLowerCase().includes(a.trim().toLowerCase()));
+// a vague statement about a quantity ("the resistance changes", "temperature affects it") in an answer that never says which
+// way anything goes. "A neutron changes into a proton" and "its momentum changes" are correct physics and are left alone.
+function erVague(v){
+  const m = v.match(/\b(affects|is affected|affected|(?:resistance|current|pressure|speed|temperature|pd|voltage|frequency|wavelength|force|energy|brightness|range|amplitude|capacitance|spacing)\s+(?:will\s+|also\s+)?changes?)\b/i);
+  return m && !/\b(increas|decreas|greater|smaller|larger|more|less|fewer|higher|lower|faster|slower|shorter|longer|rises?|falls?|reduc|double|halve)/i.test(v) ? m[0] : '';
+}
 const erTime = iso => iso ? new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
 function erSig(t){ let x = 0; for (let i = 0; i < t.length; i++) x = (x * 31 + t.charCodeAt(i)) | 0; return t.length + '.' + (x >>> 0).toString(36); }
 function erShuffle(a){ a = a.slice(); for (let i = a.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
@@ -144,7 +150,7 @@ function erAnswer(t){
     if (coach){
       const n = erSentences(v);
       meter.textContent = `${n} sentence${n === 1 ? '' : 's'} for ${t.marks} mark${t.marks === 1 ? '' : 's'} · ${erWords(v)} words`;
-      const vague = (v.match(/\b(changes|affects|is affected|affected)\b/i) || [])[0];
+      const vague = erVague(v);
       nudge.textContent = v.trim().length < 20 ? '' : n < t.marks ? `Fewer sentences than marks: is a step in your reasoning missing?`
         : vague ? `You wrote “${vague}”. Say which way: increases, decreases, greater or smaller.` : '';
     }
@@ -300,17 +306,50 @@ function screenERSet(cls, old){
     if (!msL.length) return err.textContent = 'Add the mark scheme, one marking point per line. Peer markers and Claude both need it.';
     const withItems = (mode, box) => ({ mode: erLines(box.value).length ? mode.value : 'off', items: erLines(box.value) });
     const task = Object.assign({}, t, { id: t.id || 'ER.' + Date.now().toString(36) + randStr(3, 'abcdefghjkmnpqrstuvwxyz'), cls: cls.id, title: title.value.trim(), question: q.value.trim(), marks: m,
-      kind: lv.checked && m === 6 ? 'levels' : 'points', ms: msL, look: erLines(look.value), exemplar: exemplar.value.trim(), claude: claude.checked,
+      bank: bankId || undefined, kind: lv.checked && m === 6 ? 'levels' : 'points', ms: msL, look: erLines(look.value), exemplar: exemplar.value.trim(), claude: claude.checked,
       support: { structure: { mode: stText.value.trim() ? stMode.value : 'off', key: stKey.value, text: stText.value.trim() }, points: withItems(ptMode, pts), words: withItems(wdMode, wds), starters: withItems(srMode, srs), coach: coach.checked },
       stage: t.stage || 'open', rounds: t.rounds || [], returned: t.returned || null, created: t.created || new Date().toISOString(), by: STAFF.login });
     (DB.er = DB.er || {})[task.id] = task; save(true); screenERLive(cls, task.id);
   };
-  app.append(h('div', { class: 'card stack' }, h('h2', {}, 'The question'),
+  // support level: one control that sets how each kind of support is given (each can still be changed below)
+  const LEVELS = { full: ['on', 'on', 'on', 'on'], standard: ['on', 'hint', 'on', 'hint'], hints: ['hint', 'hint', 'hint', 'hint'], none: ['off', 'off', 'off', 'off'] };
+  const level = h('select', { class: 'inp', id: 'er-level', style: 'width:auto;max-width:100%' }, h('option', { value: '' }, 'Set each one below'), h('option', { value: 'full' }, 'Full: everything shown from the start'),
+    h('option', { value: 'standard' }, 'Standard: structure and key words shown, the rest as hints'), h('option', { value: 'hints' }, 'Hints only: nothing shown until a student asks'), h('option', { value: 'none' }, 'None: question only'));
+  const setLevel = k => { const m = LEVELS[k]; if (!m) return; [stMode, ptMode, wdMode, srMode].forEach((el, i) => { el.value = m[i]; }); coach.checked = k !== 'none'; };
+  level.addEventListener('change', () => setLevel(level.value));
+  [stMode, ptMode, wdMode, srMode].forEach(el => el.addEventListener('change', () => { level.value = ''; }));
+  // question bank: pick a ready-made question and everything below is filled in, ready to edit
+  let bankId = t.bank || '';
+  const qCardRef = { el: null }, loaded = h('p', { class: 'ok', role: 'status' });
+  const useBank = b => {
+    bankId = b.id; title.value = b.title; q.value = b.q; marks.value = b.marks; lv.checked = b.levels; ms.value = b.ms.join('\n'); exemplar.value = b.ex;
+    stKey.value = b.st; stText.value = ER_STRUCTURES[b.st].text; pts.value = b.pts.join('\n'); wds.value = b.words.join('\n'); srs.value = b.starters.join('\n');
+    if (!level.value) level.value = 'standard'; setLevel(level.value); err.textContent = '';
+    loaded.textContent = `Loaded “${b.title}” from the bank. Check it over and change anything you like before setting it live.`;
+    if (qCardRef.el) qCardRef.el.scrollIntoView({ block: 'start' });
+  };
+  if (!old && typeof ER_BANK !== 'undefined' && ER_BANK.length){
+    const topicSel = h('select', { class: 'inp', id: 'er-bt', style: 'width:auto;max-width:100%' }, ER_TOPICS.map(tp => h('option', { value: tp }, `${tp} (${ER_BANK.filter(b => b.topic === tp).length})`)));
+    const markSel = h('select', { class: 'inp', id: 'er-bm', style: 'width:auto' }, h('option', { value: '' }, 'Any marks'), [3, 4, 5, 6].map(n => h('option', { value: n }, `${n} marks`)));
+    const list = h('div', { class: 'stack', style: 'gap:0' });
+    const used = new Set(Object.values(DB.er || {}).filter(x => x.cls === cls.id && x.bank).map(x => x.bank));
+    const drawBank = () => { const rows = ER_BANK.filter(b => b.topic === topicSel.value && (!markSel.value || b.marks === +markSel.value));
+      list.replaceChildren(...(rows.length ? rows.map(b => h('div', { class: 'hw-row setrow' }, h('div', {}, h('b', {}, b.title), used.has(b.id) ? h('span', { class: 'pill', style: 'margin-left:8px' }, 'Already set') : null,
+          h('div', { class: 'muted', style: 'font-size:.9rem' }, `${b.marks} marks${b.levels ? ' · marked by level' : ''} · ${ER_STRUCTURES[b.st].name.split(' (')[0]} · ${b.src.startsWith('AQA-style') ? b.src : 'modelled on ' + b.src}`)),
+        h('button', { type: 'button', class: 'ghost', onclick: () => useBank(b) }, 'Use'))) : [h('p', { class: 'muted', style: 'margin:0' }, 'No questions with that number of marks in this topic.')])); };
+    topicSel.addEventListener('change', drawBank); markSel.addEventListener('change', drawBank); drawBank();
+    app.append(h('div', { class: 'card stack' }, h('h2', {}, 'Question bank'),
+      h('p', { class: 'muted', style: 'margin:0' }, `${ER_BANK.length} ready-made questions with a mark scheme, exemplar answer and support already written. They are original questions modelled on AQA past-paper questions, so they can be used without the paper. Or scroll down and type your own.`),
+      h('div', { class: 'io-row' }, h('label', { class: 'lab', for: 'er-bt', style: 'margin:0' }, 'Topic'), topicSel, h('label', { class: 'lab', for: 'er-bm', style: 'margin:0' }, 'Marks'), markSel), list));
+  }
+  const qCard2 = h('div', { class: 'card stack' }, h('h2', {}, 'The question'), loaded,
     field('er-title', 'Title (students see this in their list)', title), field('er-q', 'Question', q),
     h('div', { class: 'io-row' }, h('label', { class: 'lab', for: 'er-marks', style: 'margin:0' }, 'Marks'), marks,
-      h('label', { for: 'er-lv', class: 'switch' }, lv, h('span', {}, 'Marked by level, not one tick per mark (6-mark questions only)')))));
+      h('label', { for: 'er-lv', class: 'switch' }, lv, h('span', {}, 'Marked by level, not one tick per mark (6-mark questions only)'))));
+  qCardRef.el = qCard2; app.append(qCard2);
   app.append(h('div', { class: 'card stack' }, h('h2', {}, 'Support for students'),
     h('p', { class: 'muted', style: 'margin:0' }, 'Choose how much help they get. “Hint” keeps it hidden until a student asks for it, and you can see who used hints.'),
+    h('div', { class: 'io-row' }, h('label', { class: 'lab', for: 'er-level', style: 'margin:0' }, 'Support level'), level),
     supRow('Structure', 'A frame for the answer, taken from how AQA mark schemes award the marks.', h('div', { class: 'stack', style: 'gap:8px' }, stKey, stText), stMode),
     supRow('Points to make', 'The ideas their answer should contain.', pts, ptMode),
     supRow('Key words', 'Shown under the answer box and ticked off as each one is used.', wds, wdMode),
