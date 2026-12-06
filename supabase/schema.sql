@@ -23,7 +23,7 @@ create table if not exists hw.staff (
   created     timestamptz not null default now()
 );
 create table if not exists hw.rows (
-  coll    text not null check (coll in ('classes', 'students', 'work', 'checks', 'packs', 'custom', 'er', 'era')),
+  coll    text not null check (coll in ('classes', 'students', 'work', 'checks', 'packs', 'custom', 'er', 'era', 'rev')),
   key     text not null,
   data    jsonb not null,
   updated timestamptz not null default now(),
@@ -44,9 +44,9 @@ create table if not exists hw.settings (
   k text primary key,
   v text not null
 );
--- databases created before live extended-response questions: allow their two record types
+-- databases created before live extended-response questions and revision progress: allow those record types
 alter table hw.rows drop constraint if exists rows_coll_check;
-alter table hw.rows add constraint rows_coll_check check (coll in ('classes', 'students', 'work', 'checks', 'packs', 'custom', 'er', 'era'));
+alter table hw.rows add constraint rows_coll_check check (coll in ('classes', 'students', 'work', 'checks', 'packs', 'custom', 'er', 'era', 'rev'));
 alter table hw.staff    enable row level security;
 alter table hw.rows     enable row level security;
 alter table hw.sessions enable row level security;
@@ -134,6 +134,7 @@ begin
      where (r.coll = 'students' and r.key = l)
         or (r.coll = 'classes' and r.key = any (cls))
         or (r.coll = 'work' and left(r.key, length(l) + 1) = l || '|')
+        or (r.coll = 'rev' and r.key = l)
         or (r.coll in ('packs', 'custom') and r.key = any (hws))), '[]'::jsonb));
 end $$;
 
@@ -239,6 +240,19 @@ begin
     end if;
   end if;
   insert into hw.rows (coll, key, data) values ('work', l || '|' || p_hw, p_data)
+  on conflict (coll, key) do update set data = excluded.data, updated = now();
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- revision progress ('rev' row, key = student login): which notes they have read, simulations tried, flashcards known and
+-- practice questions self-marked in the revision pages. Only the student writes it; teachers read it in their class view.
+create or replace function public.hw_rev_save(p_token text, p_data jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare l text := hw.who(p_token, 'student');
+begin
+  if p_data is null or jsonb_typeof(p_data) <> 'object' then raise exception 'bad_data'; end if;
+  if octet_length(p_data::text) > 300000 then raise exception 'too_big'; end if;
+  insert into hw.rows (coll, key, data) values ('rev', l, p_data)
   on conflict (coll, key) do update set data = excluded.data, updated = now();
   return jsonb_build_object('ok', true);
 end $$;
@@ -449,7 +463,7 @@ begin
   end if;
   insert into hw.rows (coll, key, data)
   select x ->> 'c', x ->> 'k', x -> 'd' from jsonb_array_elements(coalesce(p_put, '[]'::jsonb)) x
-   where x ->> 'c' <> 'era'      -- students' extended-response answers are only written by the hw_er_* functions
+   where x ->> 'c' not in ('era', 'rev')      -- students' extended-response answers and revision progress are only written by their own functions
   on conflict (coll, key) do update set data = excluded.data, updated = now();
   delete from hw.rows r using jsonb_array_elements(coalesce(p_del, '[]'::jsonb)) x
    where r.coll = x ->> 'c' and r.key = x ->> 'k';
@@ -543,7 +557,7 @@ begin
     'hw_staff_create(text, text, text, text, boolean)', 'hw_staff_reset(text, text, text)',
     'hw_staff_set_admin(text, text, boolean)', 'hw_staff_delete(text, text)', 'hw_checker_login(text)', 'hw_exam_start(text, text)',
     'hw_er_load(text)', 'hw_er_submit(text, text, text, jsonb, boolean)', 'hw_er_review(text, text, integer, jsonb)',
-    'hw_er_staff(text, text)', 'hw_er_remove(text, text)'] loop
+    'hw_er_staff(text, text)', 'hw_er_remove(text, text)', 'hw_rev_save(text, jsonb)'] loop
     execute format('revoke all on function public.%s from public', f);
     execute format('grant execute on function public.%s to anon, authenticated', f);
   end loop;

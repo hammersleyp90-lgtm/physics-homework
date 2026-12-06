@@ -30,3 +30,22 @@ editor (it is safe to run again and keeps existing work). Until then the class p
 exemplar answer, answer structure, points to make, key words and sentence starters. Each names the AQA past-paper
 question it is modelled on. On the set-question page the teacher picks a topic, presses Use, chooses a support level
 and sets it live; everything can be edited first.
+
+## Student Home and revision
+
+Students now land on **Home** after logging in, with three tabs across the top: **Home**, **Homework** and **Revise a topic**.
+Home shows the homework they have to do, their weakest sub-topics from their own homework marks (under 75%, with a button
+that opens the right revision page) and how much revision they have done. The tabs are hidden inside a homework or exam.
+
+- `revise.html` is the revision tool: for every sub-topic in the course, notes with worked examples and diagrams, simulations,
+  flashcards and exam-style questions from the question banks, which students reveal and self-mark. It is built from the
+  sources in `revision/` with `python3 revision/build-live.py .` (run from this folder). Opened on its own, progress is kept
+  on that device only.
+- `rev-index.js` (built by the same script) lists the topics and sub-topics, so Home and the teacher view can show progress.
+- `student-home.js` holds Home, the Revise a topic tab (it shows `revise.html` in a frame and saves the student's progress to
+  their login) and the teacher's **Revision progress** page, opened from each class page.
+
+Revision progress is a `rev` row per student, written only by `hw_rev_save` in `supabase/schema.sql`. Run that file once in the
+Supabase SQL editor after updating the site (safe to run again; it keeps everything). Until then nothing breaks: students'
+progress is kept on their device and sent as soon as the database is ready, and the Revision progress page says the step is needed.
+

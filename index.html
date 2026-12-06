@@ -270,6 +270,32 @@ ol.trayl li > div:first-child{min-width:0}
   ol.trayl li{flex-direction:column;align-items:flex-start}
 }
 @media (max-width:520px){ .part-head{grid-template-columns:2em 1fr} .marks{grid-column:2;justify-self:end} .part-body{margin-left:0} .eq{white-space:normal} .bar-ctx{margin-left:0;flex-basis:100%;text-align:left;order:3} .bar-btn{margin-left:auto} h1{font-size:1.5rem} }
+/* student tabs, Home and the revision frame (student-home.js) */
+.snav{display:flex;gap:2px;overflow-x:auto}
+.snav button{background:none;border:0;color:var(--bar-ink);opacity:.75;font-weight:600;padding:7px 12px;border-radius:6px;white-space:nowrap;position:relative}
+.snav button:hover{opacity:1;background:rgba(255,255,255,.08)}
+.snav button[aria-current=page]{opacity:1;background:rgba(255,255,255,.14)}
+.snav button[aria-current=page]::after{content:"";position:absolute;left:10px;right:10px;bottom:1px;height:3px;border-radius:2px;background:var(--trace)}
+.snav .n{display:inline-block;min-width:1.5em;margin-left:7px;padding:0 6px;border-radius:99px;background:var(--trace);color:#0b1026;font-size:.76rem;font-weight:700;text-align:center}
+.revframe{display:block;width:100%;height:900px;border:0;background:transparent}
+button.rv-jump{display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer} button.rv-jump:hover{border-color:var(--accent);border-top-color:var(--accent)}
+.tile.warn{border-top-color:var(--warn)} .tile.good{border-top-color:var(--green)}
+.rv-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 14px}
+.rv-t{font-family:var(--display);font-weight:600;font-size:1.1rem;line-height:1.25;margin:0}
+.rv-small{font-size:.9rem}
+.rv-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px} .rv-area{gap:8px}
+.rv-pct{display:flex;align-items:center;gap:12px} .rv-pct b{font-family:var(--display);font-size:1.6rem;font-weight:600;line-height:1} .rv-pct .meter{flex:1}
+.rv-more summary{cursor:pointer;font-weight:600;color:var(--accent)}
+.rv-trow{display:grid;grid-template-columns:minmax(10em,16em) 1fr 3.2em;gap:12px;align-items:center;background:none;border:0;border-top:1px solid var(--rule);padding:9px 0;text-align:left;width:100%;font:inherit;color:inherit;cursor:pointer}
+.rv-trow:hover b{text-decoration:underline} .rv-trow .meter{display:block} .meter i.rvg{background:var(--green)}
+td.rv-flag{background:var(--warn-tint);color:var(--warn);font-weight:700}
+.rv-warn{border-left:4px solid var(--warn);background:var(--warn-tint)}
+.rv-tick{color:var(--green);font-weight:700}
+.rv-note{font-size:.9rem;color:var(--muted);border:1px dashed var(--rule);border-radius:6px;padding:6px 10px;margin:0}
+table.rv-detail{table-layout:fixed;width:100%;min-width:680px} table.rv-detail th:first-child{width:32%} table.rv-detail td{text-align:center}
+#app > .stack:empty{display:none} table.rv-names tbody th{white-space:nowrap}
+@media (max-width:860px){ .snav{order:5;flex-basis:100%} }
+@media (max-width:520px){ .rv-trow{grid-template-columns:1fr 3.2em} .rv-trow .meter{grid-column:1 / -1;grid-row:2} .snav button{padding:7px 10px} }
 @media (prefers-reduced-motion: reduce){ .bar i{transition:none} }
 .recaps summary{cursor:pointer;color:var(--muted);font-size:.95rem;margin:.1rem 0 .4rem}
 .recaps table{margin-top:.4rem}
@@ -304,6 +330,8 @@ ol.trayl li > div:first-child{min-width:0}
 <script src="bank-ast.js"></script>
 <script src="er-bank.js"></script>
 <script src="er.js"></script>
+<script src="rev-index.js"></script>
+<script src="student-home.js"></script>
 <script src="config.js"></script>
 <script>
 'use strict';
@@ -492,7 +520,7 @@ let CURQ = 0;                                   // the question currently on scr
 // The page keeps everything it is allowed to see in DB, exactly as before. Saving works out which records changed
 // since the last successful save and sends only those. Students can only ever send their own work.
 const CFG = window.HW_CONFIG || {};
-let DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {}, er: {}, era: {} };
+let DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {}, er: {}, era: {}, rev: {} };
 let SESSION = null;                       // { kind: 'student' | 'staff', token }
 try { SESSION = JSON.parse(sessionStorage.getItem('hw-session') || 'null'); } catch (e) {}
 function setSession(x){ SESSION = x; try { x ? sessionStorage.setItem('hw-session', JSON.stringify(x)) : sessionStorage.removeItem('hw-session'); } catch (e) {} }
@@ -514,11 +542,12 @@ function rowsFromDB(){                    // every record as one row per (collec
   for (const id in DB.packs) put('packs', id, DB.packs[id]);
   for (const id in DB.custom) put('custom', id, DB.custom[id]);
   for (const id in DB.er) put('er', id, DB.er[id]);        // live extended-response questions; students' answers ('era') are never sent from here
+  for (const lg in DB.rev || {}) if (DB.students[lg]) put('rev', lg, DB.rev[lg]);   // revision progress: only students write it (hw_rev_save); listed here so removing a student removes it too
   return m;
 }
 let BASE = new Map(), LOADED_AT = 0;
 function dbFromRows(rows, staff){
-  DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {}, er: {}, era: {} };
+  DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {}, er: {}, era: {}, rev: {} };
   const work = [];
   (rows || []).forEach(r => { const d = r.d, k = r.k;
     if (r.c === 'classes') DB.classes[k] = d;
@@ -526,6 +555,7 @@ function dbFromRows(rows, staff){
     else if (r.c === 'packs') DB.packs[k] = d;
     else if (r.c === 'custom') DB.custom[k] = d;
     else if (r.c === 'er') DB.er[k] = d;
+    else if (r.c === 'rev') DB.rev[k] = d;
     else if (r.c === 'era'){ const i = k.lastIndexOf('|'); (DB.era[k.slice(0, i)] = DB.era[k.slice(0, i)] || {})[k.slice(i + 1)] = d; }
     else if (r.c === 'checks'){ const i = k.lastIndexOf('|'); (DB.checks[k.slice(0, i)] = DB.checks[k.slice(0, i)] || {})[k.slice(i + 1)] = d; }
     else if (r.c === 'work') work.push(r); });
@@ -909,12 +939,12 @@ function sheetFor(Q, qi, w, mode, refresh, stu){
 /* ================= screens ================= */
 const barEl = document.getElementById('bar');
 const LOGO = '<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="1.5" y="1.5" width="25" height="25" rx="5" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5"/><path d="M4 14 C7 2.5 11 2.5 14 14 S21 25.5 24 14" fill="none" stroke="var(--trace)" stroke-width="2.2" stroke-linecap="round"/></svg>';
-function setBar(ctx, logout){
-  barEl.replaceChildren(...[h('div', { class: 'brand', html: LOGO + '<span>Physics Homework</span>' }), ctx ? h('span', { class: 'bar-ctx' }, ctx) : null,
+function setBar(ctx, logout, nav){
+  barEl.replaceChildren(...[h('div', { class: 'brand', html: LOGO + '<span>Physics Homework</span>' }), nav ? rvNav(nav) : null, ctx ? h('span', { class: 'bar-ctx' }, ctx) : null,
     logout ? h('button', { type: 'button', class: 'bar-btn', onclick: () => logOut() }, 'Log out') : null].filter(Boolean));
 }
 const crumb = (back, label) => back ? h('div', { class: 'crumb' }, h('button', { type: 'button', class: 'back', onclick: back }, label || '← Back')) : document.createComment('');
-function topbar(title, back){ setBar(title, true); return crumb(back); }
+function topbar(title, back, nav){ setBar(title, true, nav); return crumb(back); }
 // an oscilloscope screen showing one sinusoidal trace, 2 divisions in amplitude and 4 divisions per cycle
 function drawScope(cv){
   const r = cv.getBoundingClientRect(); if (!r.width) return;
@@ -943,7 +973,7 @@ function screenLogin(){
     try {
       const r = await rpc('hw_student_login', { p_login: n, p_pin: p });
       if (r.error) return err.textContent = r.error === 'locked' ? 'Too many wrong tries. Wait 10 minutes, then try again.' : 'That student number and PIN don’t match.';
-      setSession({ kind: 'student', token: r.token }); dbFromRows(r.rows); setSkew(r); ME = DB.students[r.login]; screenList();
+      setSession({ kind: 'student', token: r.token }); dbFromRows(r.rows); setSkew(r); ME = DB.students[r.login]; screenStudentHome();
     } catch (x) { err.textContent = 'Couldn’t connect. Check your internet connection and try again.'; }
     finally { busy = false; }
   } },
@@ -969,36 +999,43 @@ function screenList(){
   stopExamWatch();
   if (fresh('student', screenList)) return;
   app.replaceChildren();
+  const rows = myHomework();
+  app.append(topbar(whoAmI(), null, 'homework'), erHomeCard(), h('h1', {}, 'Your homework'));
+  if (!rows.length) app.append(h('div', { class: 'card muted' }, 'No homework has been set for your class yet.'));
+  rows.forEach(r => app.append(hwCard(r)));
+}
+// every homework set for this student, with their work and score, in the order the list shows them
+function myHomework(){
   const mine = classesOf(ME);
   const forMe = (c, id) => c.assigned[id] && (!c.assigned[id].only || c.assigned[id].only.includes(ME.key));
   const set = [...new Set(mine.flatMap(c => Object.keys(c.assigned).filter(id => forMe(c, id))))].map(id => { const hw = getHW(id); if (!hw) return null; const a = mine.filter(c => forMe(c, id)).map(c => c.assigned[id].due); return { hw, due: a.filter(Boolean).sort()[0] || '' }; }).filter(Boolean);
-  app.append(topbar(whoAmI()), erHomeCard(), h('h1', {}, 'Your homework'));
-  if (!set.length) app.append(h('div', { class: 'card muted' }, 'No homework has been set for your class yet.'));
   const rows = set.map(item => { setHW(item.hw); const w = workFor(ME); return Object.assign({ w, s: stats(w), total: TOTAL }, item); });
   const rank = r => r.w.submitted ? 2 : r.w.reopened ? 0 : 1;
-  const parentOf = hw => isRecap(hw.id) ? DB.custom[hw.id].parent : null, grp = r => parentOf(r.hw) || r.hw.id;
+  const grp = r => hwParentOf(r.hw) || r.hw.id;
   rows.sort((a, b) => rank(a) - rank(b) || (a.due || '9999').localeCompare(b.due || '9999') || grp(a).localeCompare(grp(b)) || (isRecap(a.hw.id) - isRecap(b.hw.id)));
-  rows.forEach(({ hw, due, w, s, total }) => {
-    const par = parentOf(hw) && getHW(parentOf(hw));
+  return rows;
+}
+const hwParentOf = hw => isRecap(hw.id) ? DB.custom[hw.id].parent : null;
+// one homework's card in the student's list, with its status and the button to open it
+function hwCard({ hw, due, w, s, total }){
+    const par = hwParentOf(hw) && getHW(hwParentOf(hw));
     const late = due && !w.submitted && due < today();
     const ex = examFor(hw.id), ph = ex && examPhase(ex, w);
     if (ex){
       const mins = allowedMins(ex, ME), btxt = { notyet: 'Not open yet', ready: 'Start exam', running: 'Continue exam', waiting: 'View answers', marking: w.submitted ? 'View' : 'Mark your exam' }[ph];
       const pill = w.submitted ? h('span', { class: 'pill done' }, `Submitted · ${s.score}/${total}`) : { notyet: h('span', { class: 'pill' }, 'Opens ' + fmtWhen(ex.opens)), ready: h('span', { class: 'pill' }, 'Not started'),
         running: h('span', { class: 'pill redo' }, 'In progress: time running'), waiting: h('span', { class: 'pill prog' }, 'Finished · mark scheme opens ' + fmtWhen(ex.closes)), marking: h('span', { class: 'pill redo' }, 'Mark scheme open: mark your exam') }[ph];
-      app.append(h('div', { class: 'card hw-row' },
+      return h('div', { class: 'card hw-row' },
         h('div', {}, h('h2', {}, hw.title), h('div', { class: 'muted' }, `Exam · ${mins} minutes${ME.extraTime ? ` (includes ${ME.extraTime}% extra time)` : ''} · ${hw.questions.length} questions · ${total} marks`),
           h('div', { class: 'muted' }, `Open ${fmtWhen(ex.opens)} until ${fmtWhen(ex.closes)}`)),
-        h('div', { class: 'io-row' }, pill, h('button', { type: 'button', class: 'primary', disabled: ph === 'notyet', onclick: () => { setHW(hw); CURQ = 0; window.scrollTo(0, 0); screenHomework(); } }, btxt))));
-      return;
+        h('div', { class: 'io-row' }, pill, h('button', { type: 'button', class: 'primary', disabled: ph === 'notyet', onclick: () => { setHW(hw); CURQ = 0; window.scrollTo(0, 0); screenHomework(); } }, btxt)));
     }
     const status = w.submitted ? h('span', { class: 'pill done' }, `Submitted · ${s.score}/${total}`) : w.reopened ? h('span', { class: 'pill redo' }, 'Corrections needed') : s.locked ? h('span', { class: 'pill prog' }, `In progress · ${s.locked}/${s.n} answered`) : h('span', { class: 'pill' }, 'Not started');
-    app.append(h('div', { class: 'card hw-row' },
+    return h('div', { class: 'card hw-row' },
       h('div', {}, h('h2', {}, hw.title), par ? h('div', { class: 'why-s' }, 'Quick recap of earlier topics, set with ' + par.title + '.') : null, h('div', { class: 'muted' }, due ? 'Due ' + fmtDue(due) + ' · ' : '', `${hw.questions.length} questions · ${total} marks`, late ? h('span', { class: 'flagtxt' }, ' · overdue') : null),
         hw.questions.some(q => q.why) ? h('div', { class: 'why-s' }, 'Picked for you from your recent results. Each question says why.') : null),
       h('div', { class: 'io-row' }, status,
-        h('button', { type: 'button', class: 'primary', onclick: () => { setHW(hw); const st = hw.questions.map(Q => qState(Q, w)); CURQ = Math.max(0, st.indexOf('redo') >= 0 ? st.indexOf('redo') : st.findIndex(x => x !== 'done')); window.scrollTo(0, 0); screenHomework(); } }, w.submitted ? 'View' : w.reopened ? 'Fix corrections' : s.locked ? 'Continue' : 'Start'))));
-  });
+        h('button', { type: 'button', class: 'primary', onclick: () => { setHW(hw); const st = hw.questions.map(Q => qState(Q, w)); CURQ = Math.max(0, st.indexOf('redo') >= 0 ? st.indexOf('redo') : st.findIndex(x => x !== 'done')); window.scrollTo(0, 0); screenHomework(); } }, w.submitted ? 'View' : w.reopened ? 'Fix corrections' : s.locked ? 'Continue' : 'Start')));
 }
 
 /* ---- the parts of the AQA data and formulae sheet that the homework's topics use ---- */
@@ -1446,6 +1483,7 @@ function screenClass(cls){
   const studs = classStudents(cls);
   app.append(tbar('Teacher view', screenTeacher, '← All classes'), h('h1', {}, cls.name),
     h('div', { class: 'io-row' }, h('button', { type: 'button', class: 'primary', onclick: () => screenAnalysis(cls) }, 'Class analysis'),
+      h('button', { type: 'button', class: 'primary', onclick: () => screenRevision(cls) }, 'Revision progress'),
       h('button', { type: 'button', class: 'ghost', onclick: () => screenMix(cls) }, 'Mix sub-topics into a homework'),
       h('button', { type: 'button', class: 'ghost', onclick: () => screenBuilder(cls) }, 'Build a custom homework')));
 
@@ -2407,7 +2445,7 @@ function createDemoClass(){
   if (!CFG.url){ app.append(h('p', { class: 'err' }, 'The site isn’t connected to its database yet (config.js is missing).')); return; }
   if (!SESSION) return screenLogin();
   LOADED_AT = 0; app.replaceChildren(h('p', { class: 'muted', role: 'status' }, 'Loading…'));
-  reload().then(() => SESSION.kind === 'student' ? screenList() : STAFF.mustChange ? screenStaffPassword(true) : screenTeacher(),
+  reload().then(() => SESSION.kind === 'student' ? screenStudentHome() : STAFF.mustChange ? screenStaffPassword(true) : screenTeacher(),
     () => { setSession(null); screenLogin(); });
 })();
 </script>
