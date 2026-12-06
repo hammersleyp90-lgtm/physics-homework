@@ -36,8 +36,20 @@ function rvMine(){
   if (b && (!a || (b.upd || 0) > (a.upd || 0))){ (DB.rev = DB.rev || {})[ME.key] = b; RV.dirty = true; clearTimeout(RV.timer); RV.timer = setTimeout(rvPush, 1500); return b; }
   return a;
 }
+// the hammer cheers when a sub-topic, a whole topic or a milestone is finished in the revision tool
+function htRevCheer(old, P){
+  const A = rvCourse(old), B = rvCourse(P), fresh = B.pr.filter((x, i) => x.p.pct === 100 && A.pr[i].p.pct < 100);
+  if (!fresh.length) return;
+  const n = B.subs.length, cross = q => A.done < q && B.done >= q, s = fresh[0].s;
+  const mile = cross(n) ? 'm100' : cross(Math.ceil(n * .75)) ? 'm75' : cross(Math.ceil(n / 2)) ? 'm50' : cross(Math.ceil(n / 4)) ? 'm25' : cross(10) ? 'm10' : '';
+  if (mile) return HT.pop('wink', HT.say(mile));
+  const T = B.topics.find(t => t.T.subs.some(x => x.code === s.code)), Ta = T && A.topics.find(t => t.T.id === T.T.id);
+  if (T && T.fin === T.T.subs.length && Ta.fin < T.T.subs.length) return HT.pop('wink', HT.say('topicDone', { topic: T.T.name }));
+  HT.pop('happy', HT.pun() || HT.say('subDone', { n: T ? T.T.subs.length - T.fin : null, topic: T ? T.T.name : null }));
+}
 function rvSave(P){
   if (!ME || !SESSION || SESSION.kind !== 'student' || !P || typeof P !== 'object') return;
+  try { htRevCheer((DB.rev || {})[ME.key] || {}, P); } catch (e) {}
   (DB.rev = DB.rev || {})[ME.key] = P; try { localStorage.setItem(rvKey(), JSON.stringify(P)); } catch (e) {}
   RV.dirty = true; clearTimeout(RV.timer); RV.timer = setTimeout(rvPush, 1500);
 }
@@ -85,6 +97,22 @@ function rvMyMarks(rows){
 }
 
 /* ================= Home ================= */
+// what the hammer says on the student Home: the most useful thing first (overdue, due soon), otherwise a weak area, a pun or a welcome
+function htHomeLine(todo, next, weak){
+  const nm = /^\d+$/.test(ME.name || '') ? '' : String(ME.name || '').split(' ')[0];
+  const lateRow = todo.find(r => r.due && r.due < today()), tmrw = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+  const day = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' });
+  let mood = 'happy', line = '';
+  if (lateRow){ mood = 'thinking'; line = HT.say('overdue', { topic: htShort(lateRow.hw.title) }); }
+  else if (next && next.due === today()) line = HT.say('dueToday', { topic: htShort(next.hw.title) });
+  else if (next && next.due === tmrw) line = HT.say('dueTomorrow', { topic: htShort(next.hw.title) });
+  if (!line){ const p = HT.pun(); if (p){ mood = 'wink'; line = p; } }
+  if (!line && next) line = HT.say('dueSoon', { topic: htShort(next.hw.title), day: day(next.due) });
+  if (!line && weak.length && weak[0].sub){ mood = 'thinking'; line = HT.say('weak', { topic: weak[0].sub.name }); }
+  if (!line && !todo.length){ mood = 'wink'; line = HT.say('nothingDue'); }
+  if (!line) line = HT.say(new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening', { name: nm });
+  return HT.speak(mood, line, 104, { zap: mood === 'wink' });
+}
 function screenStudentHome(){
   stopExamWatch();
   if (fresh('student', screenStudentHome)) return;
@@ -92,9 +120,10 @@ function screenStudentHome(){
   const rows = myHomework(), todo = rows.filter(r => !r.w.submitted), late = todo.filter(r => r.due && r.due < today()).length;
   const P = rvMine() || {}, C = rvCourse(P), marks = rvMyMarks(rows), weak = marks.filter(x => x.p < 75).slice(0, 3);
   const first = /^\d+$/.test(ME.name || '') ? '' : ', ' + String(ME.name || '').split(' ')[0], hr = new Date().getHours();
-  app.append(topbar(whoAmI(), null, 'home'),
-    h('div', {}, h('h1', {}, (hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening') + first), h('p', { class: 'muted', style: 'margin:0' }, new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))));
   const next = todo.filter(r => r.due && r.due >= today()).sort((a, b) => a.due.localeCompare(b.due))[0];
+  app.append(topbar(whoAmI(), null, 'home'), h('section', { class: 'ht-hero' },
+    h('div', {}, h('h1', {}, (hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening') + first), h('p', { class: 'sub' }, new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))),
+    h('div', { html: htHomeLine(todo, next, weak) })));
   const jump = (lab, val, sub, go, cls) => h('button', { type: 'button', class: 'tile rv-jump' + (cls ? ' ' + cls : ''), onclick: go }, h('div', { class: 'tile-v' }, val), h('div', { class: 'tile-l' }, lab), h('div', { class: 'tile-s' }, sub));
   app.append(h('div', { class: 'tiles' },
     jump(todo.length === 1 ? 'Homework to do' : 'Homeworks to do', String(todo.length), (late ? `${late} overdue · ` : '') + (next ? 'next due ' + fmtDue(next.due) : todo.length ? 'no due date' : 'you are up to date'), () => screenList(), late ? 'warn' : ''),

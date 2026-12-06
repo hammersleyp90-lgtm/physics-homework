@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Physics Homework</title>
+<title>HammerTime Physics</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=STIX+Two+Text:ital,wght@0,500;0,600;1,400;1,500&display=swap" rel="stylesheet">
 <style>
 /* Layout idea: a dark instrument bar over a lab-bench background; every question sits on a white exam-paper sheet with graph-paper working space. */
@@ -312,6 +313,7 @@ table.rv-detail{table-layout:fixed;width:100%;min-width:680px} table.rv-detail t
 .todo{margin:.2rem 0 0;padding-left:1.2rem;display:grid;gap:.15rem}
 .setfor{border-top:1px solid var(--line,#d6dde8);padding-top:.6rem}
 </style>
+<link rel="stylesheet" href="hammertime.css">
 </head>
 <body>
 <header class="appbar"><div class="appbar-in" id="bar"></div></header>
@@ -331,6 +333,7 @@ table.rv-detail{table-layout:fixed;width:100%;min-width:680px} table.rv-detail t
 <script src="er-bank.js"></script>
 <script src="er.js"></script>
 <script src="rev-index.js"></script>
+<script src="hammer.js"></script>
 <script src="student-home.js"></script>
 <script src="config.js"></script>
 <script>
@@ -629,6 +632,12 @@ function workFor(stu){
   const w = stu.work[HW.id] = stu.work[HW.id] || { parts: {}, submitted: null };
   ALL_PARTS.forEach(p => { w.parts[p.id] = w.parts[p.id] || { text: '', strokes: [], locked: null, green: '', mark: null }; });
   return w;
+}
+// the hammer's reaction when a homework is handed in, by score
+function htHandedIn(w){
+  const p = TOTAL ? Math.round(100 * stats(w).score / TOTAL) : null, first = /^\d+$/.test(ME.name || '') ? '' : String(ME.name || '').split(' ')[0];
+  if (p == null) return HT.pop('happy', HT.say('handedIn', { name: first }));
+  HT.pop(p >= 80 ? 'wink' : p >= 50 ? 'happy' : 'thinking', HT.say(p >= 80 ? 'handedHigh' : p >= 50 ? 'handedMid' : 'handedLow', { score: p, topic: htShort(HW.title) }));
 }
 function stats(w){
   let locked = 0, marked = 0, score = 0;
@@ -938,9 +947,10 @@ function sheetFor(Q, qi, w, mode, refresh, stu){
 
 /* ================= screens ================= */
 const barEl = document.getElementById('bar');
-const LOGO = '<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="1.5" y="1.5" width="25" height="25" rx="5" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5"/><path d="M4 14 C7 2.5 11 2.5 14 14 S21 25.5 24 14" fill="none" stroke="var(--trace)" stroke-width="2.2" stroke-linecap="round"/></svg>';
+const LOGO = HT.svg(30, 'happy');
 function setBar(ctx, logout, nav){
-  barEl.replaceChildren(...[h('div', { class: 'brand', html: LOGO + '<span>Physics Homework</span>' }), nav ? rvNav(nav) : null, ctx ? h('span', { class: 'bar-ctx' }, ctx) : null,
+  document.body.classList.remove('ht-violet');
+  barEl.replaceChildren(...[h('div', { class: 'brand', html: LOGO + '<span>Hammer<b>Time</b> Physics</span>' }), nav ? rvNav(nav) : null, ctx ? h('span', { class: 'bar-ctx' }, ctx) : null,
     logout ? h('button', { type: 'button', class: 'bar-btn', onclick: () => logOut() }, 'Log out') : null].filter(Boolean));
 }
 const crumb = (back, label) => back ? h('div', { class: 'crumb' }, h('button', { type: 'button', class: 'back', onclick: back }, label || '← Back')) : document.createComment('');
@@ -972,24 +982,21 @@ function screenLogin(){
     busy = true; err.textContent = '';
     try {
       const r = await rpc('hw_student_login', { p_login: n, p_pin: p });
-      if (r.error) return err.textContent = r.error === 'locked' ? 'Too many wrong tries. Wait 10 minutes, then try again.' : 'That student number and PIN don’t match.';
+      if (r.error) return err.textContent = r.error === 'locked' ? 'Too many wrong tries. Wait 10 minutes, then try again.' : 'That student number and PIN don’t match. ' + HT.say('wrongPin');
       setSession({ kind: 'student', token: r.token }); dbFromRows(r.rows); setSkew(r); ME = DB.students[r.login]; screenStudentHome();
     } catch (x) { err.textContent = 'Couldn’t connect. Check your internet connection and try again.'; }
     finally { busy = false; }
   } },
-    h('h2', {}, 'Student login'),
+    h('h2', {}, 'Hammer', h('span', { style: 'color:var(--accent)' }, 'Time'), ' Physics'),
     h('div', {}, h('label', { for: 'nm' }, 'Student number'), name),
     h('div', {}, h('label', { for: 'pn' }, 'PIN'), pin),
     err,
     h('div', {}, h('button', { class: 'primary', type: 'submit' }, 'Log in')),
     h('p', { class: 'mock' }, 'Your teacher gives you your student number and PIN. Your work saves as you go, so you can carry on from any device.'),
     h('button', { type: 'button', class: 'linkbtn', onclick: screenStaffLogin }, 'Teacher login →'));
-  const scope = h('canvas', { role: 'img', 'aria-label': 'Oscilloscope screen showing a sinusoidal trace' });
-  app.append(h('div', { class: 'login-wrap' },
-    h('section', { class: 'hero' }, h('div', { class: 'stack' }, h('h1', {}, 'Physics homework'),
-      h('p', {}, 'Answer each question on graph paper, lock it in, then mark your own work against the mark scheme in green.')), scope),
-    form));
-  new ResizeObserver(() => drawScope(scope)).observe(scope);
+  form.querySelector('.primary').textContent = 'Let’s go';
+  app.append(h('div', { class: 'ht-login' }, h('div', { html: HT.speak('happy', HT.say('login'), 170, { zap: true }) }), form));
+  document.body.classList.add('ht-violet');
   name.focus();
 }
 const fmtDue = d => d ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
@@ -1242,7 +1249,7 @@ function screenHomework(examMarking){
     }
     const sb = h('button', { type: 'button', class: 'primary', disabled: !ready, onclick: () => {
       sb.replaceWith(h('div', { class: 'confirm' }, h('span', {}, 'Submit to your teacher? You won’t be able to add more green corrections.'),
-        h('button', { type: 'button', class: 'primary', onclick: () => { w.submitted = new Date().toISOString(); delete w.reopened; save(true); screenHomework(); window.scrollTo(0, document.body.scrollHeight); } }, 'Yes, submit'),
+        h('button', { type: 'button', class: 'primary', onclick: () => { w.submitted = new Date().toISOString(); delete w.reopened; save(true); screenHomework(); window.scrollTo(0, document.body.scrollHeight); htHandedIn(w); } }, 'Yes, submit'),
         h('button', { type: 'button', class: 'ghost', onclick: screenHomework }, 'Cancel')));
     } }, 'Submit');
     box.append(sb);
@@ -1477,6 +1484,23 @@ function screenTeacher(){
     err, h('div', {}, h('button', { class: 'primary', type: 'submit' }, 'Create class and generate logins'))));
 }
 
+// the hammer's note at the top of a class page: who could do with a nudge, or something to celebrate
+function htClassNudge(cls, ids){
+  const names = l => l.length <= 3 ? l.join(', ').replace(/, ([^,]*)$/, ' and $1') : l.slice(0, 3).join(', ') + ` and ${l.length - 3} more`;
+  const live = ids.map(id => ({ id, hw: getHW(id), a: cls.assigned[id] })).filter(x => x.hw && !x.a.exam);
+  let mood = 'happy', line = '', list = null;
+  const late = live.filter(x => x.a.due && x.a.due < today()).map(x => ({ x, miss: hwStudents(cls, x.id).filter(st => !(st.work && st.work[x.id] && st.work[x.id].submitted)) })).filter(o => o.miss.length);
+  if (late.length){
+    mood = 'thinking'; const o = late[0];
+    line = HT.say('tNudge', { names: names(o.miss.map(st => st.name)), topic: htShort(o.x.hw.title) });
+    if (late.length > 1) list = late.slice(1).map(o => `${htShort(o.x.hw.title)}: ${o.miss.length} still to hand in`);
+  } else {
+    const all = live.find(x => { const hs = hwStudents(cls, x.id); return hs.length && hs.every(st => st.work && st.work[x.id] && st.work[x.id].submitted); });
+    if (all){ mood = 'wink'; line = HT.say('tCelebrate', { class: cls.name, topic: htShort(all.hw.title) }); }
+    else line = HT.say('tClear');
+  }
+  return h('div', { class: 'card ht-nudge' }, h('div', { html: HT.svg(76, mood) }), h('div', {}, h('p', {}, line), list ? h('ul', {}, list.map(t => h('li', {}, t))) : null));
+}
 function screenClass(cls){
   if (fresh('staff', () => DB.classes[cls.id] ? screenClass(DB.classes[cls.id]) : screenTeacher())) return;
   app.replaceChildren();
@@ -1525,7 +1549,7 @@ function screenClass(cls){
   hwCard.append(h('label', { for: 'rc-on', class: 'muted', style: 'display:flex;gap:.5rem;align-items:baseline;font-size:.92rem' }, rcBox,
     h('span', {}, 'When I set a class homework, add a recap for each student: 2–3 questions from earlier topics, chosen from their weakest. It has the same due date and shows next to the homework.')));
   if (ids.length) hwCard.append(h('p', { class: 'muted', style: 'margin:0;font-size:.92rem' }, 'Unsetting a homework hides it from students but keeps their work.'));
-  app.append(hwCard);
+  app.append(htClassNudge(cls, ids), hwCard);
   app.append(erClassCard(cls));
   if (indiv.length){
     const tb = h('tbody');
