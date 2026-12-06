@@ -49,3 +49,15 @@ Revision progress is a `rev` row per student, written only by `hw_rev_save` in `
 Supabase SQL editor after updating the site (safe to run again; it keeps everything). Until then nothing breaks: students'
 progress is kept on their device and sent as soon as the database is ready, and the Revision progress page says the step is needed.
 
+
+## HammerTime Physics: look and mascot
+
+The site is called HammerTime Physics. Its look (bright violet and lightning yellow, rounded buttons, Outfit and Inter fonts) is in `hammertime.css`, which sits on top of the main styles in `index.html`: delete the `<link>` to it to get the old look back.
+
+`hammer.js` draws the mascot (a Norse war hammer with glasses, big eyebrows, a grin and a beard) and holds the bank of things it says. `HT.say(moment, vars)` picks a random friendly line for a moment, and fills in `{name}`, `{topic}`, `{score}` and so on. To change what the hammer says, edit the lists in `hammer.js`. Every line should stay friendly and encouraging.
+
+Where it appears:
+- the login page, with a greeting;
+- the student Home, with the most useful thing first: overdue homework, then homework due today or tomorrow, then (about one visit in five) a physics pun, then a weak area or a welcome;
+- a pop-up when a student hands in homework (by score), finishes a revision sub-topic or topic, or passes a revision milestone;
+- the top of each teacher class page: who hasn't handed in an overdue homework, or a celebration when everyone has.
