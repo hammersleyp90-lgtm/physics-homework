@@ -335,6 +335,7 @@ table.rv-detail{table-layout:fixed;width:100%;min-width:680px} table.rv-detail t
 <script src="rev-index.js"></script>
 <script src="hammer.js"></script>
 <script src="student-home.js"></script>
+<script src="student-view.js"></script>
 <script src="config.js"></script>
 <script>
 'use strict';
@@ -529,6 +530,7 @@ try { SESSION = JSON.parse(sessionStorage.getItem('hw-session') || 'null'); } ca
 function setSession(x){ if (!x || !SESSION || x.token !== SESSION.token){ try { SROWS.clear(); } catch (e) {} }   // a new login starts with an empty copy
   SESSION = x; try { x ? sessionStorage.setItem('hw-session', JSON.stringify(x)) : sessionStorage.removeItem('hw-session'); } catch (e) {} }
 async function rpc(fn, args, keepalive){
+  if (SESSION && SESSION.preview) throw Object.assign(new Error('preview'), { preview: true });   // student view never talks to the database
   let r;
   try { r = await fetch(CFG.url + '/rest/v1/rpc/' + fn, { method: 'POST', keepalive: !!keepalive, headers: { apikey: CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify(args || {}) }); }
   catch (e) { const x = new Error('offline'); x.offline = true; throw x; }
@@ -582,6 +584,7 @@ function sessionLost(){
 }
 async function sync(keepalive){
   if (!SESSION) return;
+  if (SESSION.preview){ BASE = new Map(rowsFromDB()); pending = false; saveFailed(false); return; }   // student view: changes stay in this tab
   if (syncing){ syncAgain = true; return syncing; }
   syncing = (async () => {
     const cur = rowsFromDB(), put = [], del = [];
@@ -641,7 +644,7 @@ async function reload(){                  // fetch the latest from the server (a
 }
 // Teacher and student home screens fetch the latest data first, so new submissions and newly set homework show up.
 function fresh(kind, then){
-  if (!SESSION || SESSION.kind !== kind || Date.now() - LOADED_AT < 20000) return false;
+  if (!SESSION || SESSION.preview || SESSION.kind !== kind || Date.now() - LOADED_AT < 20000) return false;
   LOADED_AT = Date.now();
   app.replaceChildren(h('p', { class: 'muted', role: 'status' }, 'Loading…'));
   reload().then(then, e => { if (e.session) sessionLost(); else { saveFailed(true); then(); } });
@@ -972,7 +975,10 @@ const LOGO = HT.svg(30, 'happy');
 function setBar(ctx, logout, nav){
   document.body.classList.remove('ht-violet');
   barEl.replaceChildren(...[h('div', { class: 'brand', html: LOGO + '<span>Hammer<b>Time</b> Physics</span>' }), nav ? rvNav(nav) : null, ctx ? h('span', { class: 'bar-ctx' }, ctx) : null,
-    logout ? h('button', { type: 'button', class: 'bar-btn', onclick: () => logOut() }, 'Log out') : null].filter(Boolean));
+    SESSION && SESSION.kind === 'staff' && STAFF ? h('button', { type: 'button', class: 'bar-btn pv-btn', onclick: () => previewStart() }, 'Student view') : null,
+    logout && !(SESSION && SESSION.preview) ? h('button', { type: 'button', class: 'bar-btn', onclick: () => logOut() }, 'Log out') : null,
+    SESSION && SESSION.preview ? h('div', { class: 'pv-strip', role: 'note' }, h('span', {}, h('b', {}, 'Student view: '), 'an example student, not a real one. Nothing you do here is saved.'),
+      h('button', { type: 'button', class: 'bar-btn', onclick: () => previewEnd() }, '← Back to teacher view')) : null].filter(Boolean));
 }
 const crumb = (back, label) => back ? h('div', { class: 'crumb' }, h('button', { type: 'button', class: 'back', onclick: back }, label || '← Back')) : document.createComment('');
 function topbar(title, back, nav){ setBar(title, true, nav); return crumb(back); }
@@ -1160,6 +1166,10 @@ function watchLeaving(w){                         // record each time the studen
   WATCH = { out, back, vis };
 }
 async function startExam(w){
+  if (SESSION && SESSION.preview){   // student view: a pretend start, timed here, nothing sent
+    const ex = examFor(HW.id, ME), mins = ex ? allowedMins(ex, ME) : 60, now = Date.now() + SKEW;
+    w.exam = Object.assign(w.exam || {}, { started: new Date(now).toISOString(), ends: new Date(now + mins * 60000).toISOString(), leaves: [] }); return;
+  }
   const r = await rpc('hw_exam_start', { p_token: SESSION.token, p_hw: HW.id });
   if (r.error) throw new Error(r.error);
   setSkew(r); w.exam = Object.assign(w.exam || {}, { started: r.started, ends: r.ends, leaves: (w.exam && w.exam.leaves) || [] });
@@ -1329,6 +1339,7 @@ function makeStaffLogin(name){
 }
 const pwProblem = (a, b) => a.length < 8 ? 'Use at least 8 characters for the password.' : a !== b ? 'The two passwords don’t match.' : '';
 async function logOut(){
+  if (SESSION && SESSION.preview) return previewEnd();
   stopExamWatch(); erStop(); clearTimeout(saveTimer); await sync();
   if (toastEl && !confirmLeave()) return;
   erReset();
@@ -1523,6 +1534,7 @@ function htClassNudge(cls, ids){
   return h('div', { class: 'card ht-nudge' }, h('div', { html: HT.svg(76, mood) }), h('div', {}, h('p', {}, line), list ? h('ul', {}, list.map(t => h('li', {}, t))) : null));
 }
 function screenClass(cls){
+  PREVIEW_LAST = cls.id;
   if (fresh('staff', () => DB.classes[cls.id] ? screenClass(DB.classes[cls.id]) : screenTeacher())) return;
   app.replaceChildren();
   const studs = classStudents(cls);
