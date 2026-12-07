@@ -526,7 +526,8 @@ const CFG = window.HW_CONFIG || {};
 let DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {}, er: {}, era: {}, rev: {} };
 let SESSION = null;                       // { kind: 'student' | 'staff', token }
 try { SESSION = JSON.parse(sessionStorage.getItem('hw-session') || 'null'); } catch (e) {}
-function setSession(x){ SESSION = x; try { x ? sessionStorage.setItem('hw-session', JSON.stringify(x)) : sessionStorage.removeItem('hw-session'); } catch (e) {} }
+function setSession(x){ if (!x || !SESSION || x.token !== SESSION.token){ try { SROWS.clear(); } catch (e) {} }   // a new login starts with an empty copy
+  SESSION = x; try { x ? sessionStorage.setItem('hw-session', JSON.stringify(x)) : sessionStorage.removeItem('hw-session'); } catch (e) {} }
 async function rpc(fn, args, keepalive){
   let r;
   try { r = await fetch(CFG.url + '/rest/v1/rpc/' + fn, { method: 'POST', keepalive: !!keepalive, headers: { apikey: CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify(args || {}) }); }
@@ -607,14 +608,34 @@ function save(now){ pending = true; clearTimeout(saveTimer); if (now) sync(); el
 window.addEventListener('pagehide', () => { if (pending) sync(true); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && pending) sync(true); });
 window.addEventListener('beforeunload', e => { if (pending || toastEl){ sync(true); e.preventDefault(); e.returnValue = ''; } });
+// Teacher data arrives in pieces: an index of every record with a change stamp, then only the records that are new or
+// changed since this page last had them, about 1 MB per request and three requests at a time. The first load fetches
+// everything that way; later refreshes are usually tiny.
+const SROWS = new Map();                  // the page's copy of each record: 'coll\u0001key' -> { u: change stamp, d: data }
+async function staffFetch(){
+  const idx = await rpc('hw_staff_index', { p_token: SESSION.token });
+  const live = new Set(), want = [];
+  idx.rows.forEach(([c, k, u, n]) => { const key = c + SEP + k; live.add(key); const have = SROWS.get(key); if (!have || have.u !== u) want.push([c, k, +n || 0]); });
+  for (const key of [...SROWS.keys()]) if (!live.has(key)) SROWS.delete(key);
+  const batches = []; let cur = [], size = 0;
+  want.forEach(([c, k, n]) => { if (cur.length && (size + n > 1e6 || cur.length >= 200)){ batches.push(cur); cur = []; size = 0; } cur.push([c, k]); size += n; });
+  if (cur.length) batches.push(cur);
+  let next = 0;
+  const worker = async () => { while (next < batches.length){ const b = batches[next++];
+    (await rpc('hw_staff_rows', { p_token: SESSION.token, p_keys: b })).forEach(([c, k, u, d]) => SROWS.set(c + SEP + k, { u, d })); } };
+  await Promise.all([worker(), worker(), worker()]);
+  // build the page's data from fresh copies, so edits on the page never change the stored copy
+  dbFromRows([...SROWS].map(([key, v]) => { const j = key.indexOf(SEP); return { c: key.slice(0, j), k: key.slice(j + 1), d: JSON.parse(JSON.stringify(v.d)) }; }), idx.staff);
+  return idx;
+}
 async function reload(){                  // fetch the latest from the server (after saving anything still waiting)
   clearTimeout(saveTimer); await sync(); if (toastEl) return false;
   if (SESSION.kind === 'student'){
     const r = await rpc('hw_student_load', { p_token: SESSION.token }); const lg = r.login; setSkew(r);
     dbFromRows(r.rows); ME = DB.students[lg] || null; if (!ME) throw Object.assign(new Error('session'), { session: true });
   } else {
-    const r = await rpc('hw_staff_load', { p_token: SESSION.token });
-    dbFromRows(r.rows, r.staff); STAFF = DB.staff[r.me.login] || null; if (!STAFF) throw Object.assign(new Error('session'), { session: true });
+    const r = await staffFetch();
+    STAFF = r.me && DB.staff[r.me.login] || null; if (!STAFF) throw Object.assign(new Error('session'), { session: true });
   }
   return true;
 }

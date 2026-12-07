@@ -452,6 +452,43 @@ begin
     'rows', coalesce((select jsonb_agg(jsonb_build_object('c', r.coll, 'k', r.key, 'd', r.data)) from hw.rows r), '[]'::jsonb));
 end $$;
 
+-- The teacher view used to fetch everything in one response (hw_staff_load). Once students' saved work passed a few MB
+-- that took longer than the API allows, so teachers couldn't load their classes. Instead the page now asks for a
+-- small index of every record with when it last changed, then fetches only what is new or changed, in batches.
+
+-- every change to a record stamps when it happened, whichever function made it
+create or replace function hw.touch() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.updated := now();
+  return new;
+end $$;
+drop trigger if exists rows_touch on hw.rows;
+create trigger rows_touch before update on hw.rows for each row execute function hw.touch();
+
+-- the teacher's index: who they are, the staff list, and for every record its collection, key, a change stamp and a size estimate
+create or replace function public.hw_staff_index(p_token text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare l text := hw.who(p_token, 'staff');
+begin
+  return jsonb_build_object(
+    'me', hw.staff_me(l),
+    'staff', coalesce((select jsonb_agg(jsonb_build_object('login', t.login, 'name', t.name, 'admin', t.admin,
+                         'mustChange', t.must_change, 'created', extract(epoch from t.created) * 1000)) from hw.staff t), '[]'::jsonb),
+    'rows', coalesce((select jsonb_agg(jsonb_build_array(r.coll, r.key, (extract(epoch from r.updated) * 1000000)::bigint::text, pg_column_size(r.data) * 2))
+                        from hw.rows r), '[]'::jsonb));
+end $$;
+
+-- the records for a list of [collection, key] pairs (the page asks for about 1 MB at a time)
+create or replace function public.hw_staff_rows(p_token text, p_keys jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare l text := hw.who(p_token, 'staff');
+begin
+  if jsonb_typeof(p_keys) <> 'array' or jsonb_array_length(p_keys) > 500 then raise exception 'bad_keys'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_array(r.coll, r.key, (extract(epoch from r.updated) * 1000000)::bigint::text, r.data))
+                     from hw.rows r join jsonb_array_elements(p_keys) x on r.coll = x ->> 0 and r.key = x ->> 1), '[]'::jsonb);
+end $$;
+
 create or replace function public.hw_staff_sync(p_token text, p_put jsonb, p_del jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare l text := hw.who(p_token, 'staff');
@@ -552,7 +589,7 @@ begin
   foreach f in array array[
     'hw_status()', 'hw_logout(text)',
     'hw_student_login(text, text)', 'hw_student_load(text)', 'hw_student_save(text, text, jsonb)',
-    'hw_setup_admin(text, text, text, text)', 'hw_staff_login(text, text)', 'hw_staff_load(text)',
+    'hw_setup_admin(text, text, text, text)', 'hw_staff_login(text, text)', 'hw_staff_load(text)', 'hw_staff_index(text)', 'hw_staff_rows(text, jsonb)',
     'hw_staff_sync(text, jsonb, jsonb)', 'hw_staff_password(text, text, text)',
     'hw_staff_create(text, text, text, text, boolean)', 'hw_staff_reset(text, text, text)',
     'hw_staff_set_admin(text, text, boolean)', 'hw_staff_delete(text, text)', 'hw_checker_login(text)', 'hw_exam_start(text, text)',

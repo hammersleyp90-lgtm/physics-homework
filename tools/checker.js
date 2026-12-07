@@ -5,8 +5,7 @@ window.hwChecker = {
     const r = await rpc('hw_checker_login', { p_key: key });
     if (!r || r.error) throw new Error('checker login failed: ' + (r && r.error));
     setSession({ kind: 'staff', token: r.token });
-    const d = await rpc('hw_staff_load', { p_token: r.token });
-    dbFromRows(d.rows, d.staff);
+    await staffFetch();                     // the page's own loader: index first, then the records in batches
     return Object.keys(DB.classes).length;
   },
   // a fingerprint of one part's answer, so a part is checked again only if the student changes it
