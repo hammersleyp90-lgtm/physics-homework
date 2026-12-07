@@ -61,3 +61,12 @@ Where it appears:
 - the student Home, with the most useful thing first: overdue homework, then homework due today or tomorrow, then (about one visit in five) a physics pun, then a weak area or a welcome;
 - a pop-up when a student hands in homework (by score), finishes a revision sub-topic or topic, or passes a revision milestone;
 - the top of each teacher class page: who hasn't handed in an overdue homework, or a celebration when everyone has.
+
+## Student view (for teachers)
+
+Teachers have a yellow **Student view** button in the top bar. It shows the student pages as an example student, "Sam Example", in the class the teacher last opened (or the first class with homework). It is only a preview:
+- it works on a private copy of the data in that browser tab;
+- nothing is sent to the database while it is on (`rpc()` refuses every call and saving just marks changes as done), and the example student never appears in the real data;
+- **Back to teacher view** in the yellow strip, or refreshing the page, returns to the teacher's own view, still signed in.
+
+The code is in `student-view.js`.

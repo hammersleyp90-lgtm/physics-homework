@@ -50,7 +50,7 @@ function htRevCheer(old, P){
 function rvSave(P){
   if (!ME || !SESSION || SESSION.kind !== 'student' || !P || typeof P !== 'object') return;
   try { htRevCheer((DB.rev || {})[ME.key] || {}, P); } catch (e) {}
-  (DB.rev = DB.rev || {})[ME.key] = P; try { localStorage.setItem(rvKey(), JSON.stringify(P)); } catch (e) {}
+  (DB.rev = DB.rev || {})[ME.key] = P; if (!SESSION.preview) try { localStorage.setItem(rvKey(), JSON.stringify(P)); } catch (e) {}
   RV.dirty = true; clearTimeout(RV.timer); RV.timer = setTimeout(rvPush, 1500);
 }
 async function rvPush(keepalive){

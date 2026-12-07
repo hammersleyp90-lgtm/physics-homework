@@ -79,3 +79,8 @@ body.ht-violet .ht-login > .linkbtn{color:#fff;margin-top:14px}
 :root[data-theme="dark"] .tile.good{border-color:#2F6B47}
 .bar-ctx{max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ht-hero > div:first-child{flex:1 1 280px}
+
+/* student view (a teacher previewing the student pages with an example student) */
+.pv-btn{background:var(--pop);color:var(--pop-ink);border-color:var(--pop);font-weight:700}
+.pv-strip{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;background:var(--pop);color:var(--pop-ink);border-radius:16px;padding:8px 8px 8px 16px;margin-top:4px;font-size:.95rem}
+.pv-strip .bar-btn{background:#16123A;color:#fff;border-color:#16123A;font-weight:700}
