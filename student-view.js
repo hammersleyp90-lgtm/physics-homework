@@ -20,7 +20,7 @@ async function previewStart(){
   const copy = JSON.parse(JSON.stringify(DB));
   const me = { key: 'example-student', login: '00000', name: 'Sam Example', pin: '0000', classIds: cls ? [cls.id] : [], work: {}, preview: true };
   copy.students = { [me.login]: me };
-  copy.rev = {}; copy.er = {}; copy.era = {}; copy.staff = {};
+  copy.rev = {}; copy.er = {}; copy.era = {}; copy.staff = {}; copy.pp = {};
   DB = copy; ME = me; STAFF = null; HW = null;
   SESSION = { kind: 'student', token: null, preview: true };   // set directly, never saved to sessionStorage, so a refresh goes back to the teacher
   BASE = new Map(rowsFromDB()); LOADED_AT = Date.now();

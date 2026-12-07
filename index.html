@@ -279,6 +279,7 @@ ol.trayl li > div:first-child{min-width:0}
 .snav button[aria-current=page]::after{content:"";position:absolute;left:10px;right:10px;bottom:1px;height:3px;border-radius:2px;background:var(--trace)}
 .snav .n{display:inline-block;min-width:1.5em;margin-left:7px;padding:0 6px;border-radius:99px;background:var(--trace);color:#0b1026;font-size:.76rem;font-weight:700;text-align:center}
 .revframe{display:block;width:100%;height:900px;border:0;background:transparent}
+.ppframe{display:block;width:100%;height:80vh;border:0;background:transparent}
 button.rv-jump{display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer} button.rv-jump:hover{border-color:var(--accent);border-top-color:var(--accent)}
 .tile.warn{border-top-color:var(--warn)} .tile.good{border-top-color:var(--green)}
 .rv-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 14px}
@@ -336,6 +337,7 @@ table.rv-detail{table-layout:fixed;width:100%;min-width:680px} table.rv-detail t
 <script src="hammer.js"></script>
 <script src="student-home.js"></script>
 <script src="student-view.js"></script>
+<script src="pp.js"></script>
 <script src="config.js"></script>
 <script>
 'use strict';
@@ -524,7 +526,7 @@ let CURQ = 0;                                   // the question currently on scr
 // The page keeps everything it is allowed to see in DB, exactly as before. Saving works out which records changed
 // since the last successful save and sends only those. Students can only ever send their own work.
 const CFG = window.HW_CONFIG || {};
-let DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {}, er: {}, era: {}, rev: {} };
+let DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {}, er: {}, era: {}, rev: {}, pp: {} };
 let SESSION = null;                       // { kind: 'student' | 'staff', token }
 try { SESSION = JSON.parse(sessionStorage.getItem('hw-session') || 'null'); } catch (e) {}
 function setSession(x){ if (!x || !SESSION || x.token !== SESSION.token){ try { SROWS.clear(); } catch (e) {} }   // a new login starts with an empty copy
@@ -553,7 +555,7 @@ function rowsFromDB(){                    // every record as one row per (collec
 }
 let BASE = new Map(), LOADED_AT = 0;
 function dbFromRows(rows, staff){
-  DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {}, er: {}, era: {}, rev: {} };
+  DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {}, er: {}, era: {}, rev: {}, pp: {} };
   const work = [];
   (rows || []).forEach(r => { const d = r.d, k = r.k;
     if (r.c === 'classes') DB.classes[k] = d;
@@ -562,6 +564,7 @@ function dbFromRows(rows, staff){
     else if (r.c === 'custom') DB.custom[k] = d;
     else if (r.c === 'er') DB.er[k] = d;
     else if (r.c === 'rev') DB.rev[k] = d;
+    else if (r.c === 'pp'){ const i = k.indexOf('|'); (DB.pp[k.slice(0, i)] = DB.pp[k.slice(0, i)] || {})[k.slice(i + 1)] = d; }   // past paper attempts: only the student's own are ever loaded
     else if (r.c === 'era'){ const i = k.lastIndexOf('|'); (DB.era[k.slice(0, i)] = DB.era[k.slice(0, i)] || {})[k.slice(i + 1)] = d; }
     else if (r.c === 'checks'){ const i = k.lastIndexOf('|'); (DB.checks[k.slice(0, i)] = DB.checks[k.slice(0, i)] || {})[k.slice(i + 1)] = d; }
     else if (r.c === 'work') work.push(r); });
@@ -618,7 +621,8 @@ const SROWS = new Map();                  // the page's copy of each record: 'co
 async function staffFetch(){
   const idx = await rpc('hw_staff_index', { p_token: SESSION.token });
   const live = new Set(), want = [];
-  idx.rows.forEach(([c, k, u, n]) => { const key = c + SEP + k; live.add(key); const have = SROWS.get(key); if (!have || have.u !== u) want.push([c, k, +n || 0]); });
+  idx.rows.forEach(([c, k, u, n]) => { if (c === 'pp') return;   // students' past paper attempts (with their drawings) are large and not shown to teachers yet
+    const key = c + SEP + k; live.add(key); const have = SROWS.get(key); if (!have || have.u !== u) want.push([c, k, +n || 0]); });
   for (const key of [...SROWS.keys()]) if (!live.has(key)) SROWS.delete(key);
   const batches = []; let cur = [], size = 0;
   want.forEach(([c, k, n]) => { if (cur.length && (size + n > 1e6 || cur.length >= 200)){ batches.push(cur); cur = []; size = 0; } cur.push([c, k]); size += n; });
@@ -1026,7 +1030,22 @@ function screenLogin(){
   document.body.classList.add('ht-violet');
   name.focus();
 }
-const fmtDue = d => d ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
+// Homework is due at a time on its due date (a.dueTime, 'HH:MM', 7am unless the teacher changes it). Homework set before
+// times were added has no dueTime and stays due at the end of its day.
+const DUE_TIME = '07:00';
+const fmtTime = t => { const [H, M] = String(t).split(':').map(Number); return (H % 12 || 12) + (M ? ':' + String(M).padStart(2, '0') : '') + (H < 12 ? 'am' : 'pm'); };
+const fmtDue = (d, t) => d ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + (t ? ', ' + fmtTime(t) : '') : '';
+const dueMs = (d, t) => d ? new Date(d + 'T' + (/^\d\d:\d\d$/.test(t || '') ? t + ':00' : '23:59:59')).getTime() : null;
+const isLate = (d, t) => !!d && Date.now() > dueMs(d, t);
+// a date box with a time box beside it; picking a date fills in 7am
+function dueInputs(label, date, time, onChange){
+  const d = h('input', { class: 'inp', type: 'date', style: 'width:auto', 'aria-label': label });
+  const t = h('input', { class: 'inp', type: 'time', style: 'width:auto', 'aria-label': label.replace('Due date', 'Due time'), step: 300 });
+  d.value = date || ''; t.value = date ? (time || '') : ''; t.disabled = !d.value;
+  d.addEventListener('change', () => { t.disabled = !d.value; if (!d.value) t.value = ''; else if (!t.value) t.value = DUE_TIME; if (onChange) onChange(); });
+  t.addEventListener('change', () => { if (onChange) onChange(); });
+  return { d, t, date: () => d.value, time: () => (d.value && t.value) || '', el: h('span', { class: 'dueat', style: 'display:inline-flex;flex-wrap:wrap;align-items:center;gap:.35rem' }, d, h('span', { class: 'muted' }, 'by'), t) };
+}
 const whoAmI = () => { const c = classesOf(ME).map(x => x.name); return ME.name + (c.length ? ' · ' + c.join(', ') : ''); };
 
 function screenList(){
@@ -1042,18 +1061,18 @@ function screenList(){
 function myHomework(){
   const mine = classesOf(ME);
   const forMe = (c, id) => c.assigned[id] && (!c.assigned[id].only || c.assigned[id].only.includes(ME.key));
-  const set = [...new Set(mine.flatMap(c => Object.keys(c.assigned).filter(id => forMe(c, id))))].map(id => { const hw = getHW(id); if (!hw) return null; const a = mine.filter(c => forMe(c, id)).map(c => c.assigned[id].due); return { hw, due: a.filter(Boolean).sort()[0] || '' }; }).filter(Boolean);
+  const set = [...new Set(mine.flatMap(c => Object.keys(c.assigned).filter(id => forMe(c, id))))].map(id => { const hw = getHW(id); if (!hw) return null; const a = mine.filter(c => forMe(c, id)).map(c => c.assigned[id]).filter(x => x.due).sort((x, y) => dueMs(x.due, x.dueTime) - dueMs(y.due, y.dueTime))[0]; return { hw, due: a ? a.due : '', dueTime: (a && a.dueTime) || '' }; }).filter(Boolean);
   const rows = set.map(item => { setHW(item.hw); const w = workFor(ME); return Object.assign({ w, s: stats(w), total: TOTAL }, item); });
   const rank = r => r.w.submitted ? 2 : r.w.reopened ? 0 : 1;
   const grp = r => hwParentOf(r.hw) || r.hw.id;
-  rows.sort((a, b) => rank(a) - rank(b) || (a.due || '9999').localeCompare(b.due || '9999') || grp(a).localeCompare(grp(b)) || (isRecap(a.hw.id) - isRecap(b.hw.id)));
+  rows.sort((a, b) => rank(a) - rank(b) || ((dueMs(a.due, a.dueTime) || 9e15) - (dueMs(b.due, b.dueTime) || 9e15)) || grp(a).localeCompare(grp(b)) || (isRecap(a.hw.id) - isRecap(b.hw.id)));
   return rows;
 }
 const hwParentOf = hw => isRecap(hw.id) ? DB.custom[hw.id].parent : null;
 // one homework's card in the student's list, with its status and the button to open it
-function hwCard({ hw, due, w, s, total }){
+function hwCard({ hw, due, dueTime, w, s, total }){
     const par = hwParentOf(hw) && getHW(hwParentOf(hw));
-    const late = due && !w.submitted && due < today();
+    const late = due && !w.submitted && isLate(due, dueTime);
     const ex = examFor(hw.id), ph = ex && examPhase(ex, w);
     if (ex){
       const mins = allowedMins(ex, ME), btxt = { notyet: 'Not open yet', ready: 'Start exam', running: 'Continue exam', waiting: 'View answers', marking: w.submitted ? 'View' : 'Mark your exam' }[ph];
@@ -1066,7 +1085,7 @@ function hwCard({ hw, due, w, s, total }){
     }
     const status = w.submitted ? h('span', { class: 'pill done' }, `Submitted · ${s.score}/${total}`) : w.reopened ? h('span', { class: 'pill redo' }, 'Corrections needed') : s.locked ? h('span', { class: 'pill prog' }, `In progress · ${s.locked}/${s.n} answered`) : h('span', { class: 'pill' }, 'Not started');
     return h('div', { class: 'card hw-row' },
-      h('div', {}, h('h2', {}, hw.title), par ? h('div', { class: 'why-s' }, 'Quick recap of earlier topics, set with ' + par.title + '.') : null, h('div', { class: 'muted' }, due ? 'Due ' + fmtDue(due) + ' · ' : '', `${hw.questions.length} questions · ${total} marks`, late ? h('span', { class: 'flagtxt' }, ' · overdue') : null),
+      h('div', {}, h('h2', {}, hw.title), par ? h('div', { class: 'why-s' }, 'Quick recap of earlier topics, set with ' + par.title + '.') : null, h('div', { class: 'muted' }, due ? 'Due ' + fmtDue(due, dueTime) + ' · ' : '', `${hw.questions.length} questions · ${total} marks`, late ? h('span', { class: 'flagtxt' }, ' · overdue') : null),
         hw.questions.some(q => q.why) ? h('div', { class: 'why-s' }, 'Picked for you from your recent results. Each question says why.') : null),
       h('div', { class: 'io-row' }, status,
         h('button', { type: 'button', class: 'primary', onclick: () => { setHW(hw); const st = hw.questions.map(Q => qState(Q, w)); CURQ = Math.max(0, st.indexOf('redo') >= 0 ? st.indexOf('redo') : st.findIndex(x => x !== 'done')); window.scrollTo(0, 0); screenHomework(); } }, w.submitted ? 'View' : w.reopened ? 'Fix corrections' : s.locked ? 'Continue' : 'Start')));
@@ -1521,7 +1540,7 @@ function htClassNudge(cls, ids){
   const names = l => l.length <= 3 ? l.join(', ').replace(/, ([^,]*)$/, ' and $1') : l.slice(0, 3).join(', ') + ` and ${l.length - 3} more`;
   const live = ids.map(id => ({ id, hw: getHW(id), a: cls.assigned[id] })).filter(x => x.hw && !x.a.exam);
   let mood = 'happy', line = '', list = null;
-  const late = live.filter(x => x.a.due && x.a.due < today()).map(x => ({ x, miss: hwStudents(cls, x.id).filter(st => !(st.work && st.work[x.id] && st.work[x.id].submitted)) })).filter(o => o.miss.length);
+  const late = live.filter(x => isLate(x.a.due, x.a.dueTime)).map(x => ({ x, miss: hwStudents(cls, x.id).filter(st => !(st.work && st.work[x.id] && st.work[x.id].submitted)) })).filter(o => o.miss.length);
   if (late.length){
     mood = 'thinking'; const o = late[0];
     line = HT.say('tNudge', { names: names(o.miss.map(st => st.name)), topic: htShort(o.x.hw.title) });
@@ -1551,8 +1570,7 @@ function screenClass(cls){
   if (!ids.length) hwCard.append(h('p', { class: 'muted', style: 'margin:0' }, 'Nothing set yet. Choose a pack from the question bank below.'));
   ids.forEach(id => {
     const hw = getHW(id), a = cls.assigned[id];
-    const due = h('input', { class: 'inp', type: 'date', style: 'width:auto', 'aria-label': 'Due date for ' + hw.title }); due.value = a.due || '';
-    due.addEventListener('change', () => { a.due = due.value; recapsOf(cls, id).forEach(r => { cls.assigned[r].due = due.value; }); save(true); });
+    const dueIn = dueInputs('Due date for ' + hw.title, a.due, a.dueTime, () => { [a, ...recapsOf(cls, id).map(r => cls.assigned[r])].forEach(x => { x.due = dueIn.date(); if (dueIn.time()) x.dueTime = dueIn.time(); else delete x.dueTime; }); save(true); }), due = dueIn.el;
     const hs = hwStudents(cls, id), done = hs.filter(x => x.work && x.work[id] && x.work[id].submitted).length;
     const ex = a.exam, closeIn = ex ? h('input', { class: 'inp', type: 'datetime-local', style: 'width:auto', 'aria-label': 'Exam closes' }) : null;
     if (ex){ closeIn.value = localDT(new Date(ex.closes));
@@ -1591,7 +1609,7 @@ function screenClass(cls){
       const w = st.work && st.work[id];
       tb.append(h('tr', {}, h('td', {}, st.name), h('td', {}, hw.title.replace(/^Improvement homework: /, '')), h('td', { class: 'num' }, `${hw.total} marks`),
         h('td', {}, w && w.submitted ? 'Submitted' : w && Object.values(w.parts).some(p => p.locked) ? 'In progress' : 'Not started'),
-        h('td', {}, cls.assigned[id].due ? fmtDue(cls.assigned[id].due) : ''),
+        h('td', {}, cls.assigned[id].due ? fmtDue(cls.assigned[id].due, cls.assigned[id].dueTime) : ''),
         h('td', {}, h('div', { class: 'io-row' }, h('button', { type: 'button', class: 'linkbtn', onclick: () => screenResults(cls, hw) }, 'Results'), h('button', { type: 'button', class: 'linkbtn', onclick: () => screenPreview(cls, hw) }, 'Preview'),
           twoClick('Unset', 'Click again', () => { delete cls.assigned[id]; save(true); screenClass(cls); }, { class: 'linkbtn del' })))));
     });
@@ -1699,7 +1717,7 @@ function bankPicker(cls){
     let id;
     if (p.pack){ const hw = getHW(p.pack); id = hw.id; DB.packs[id] = hw.codes; if (!home.assigned[id]) home.assigned[id] = { due: '' }; }
     else id = createCustom(home, p.title, p.items, null, 'mixed');
-    setForClasses(home, id, targets, picker.due());
+    setForClasses(home, id, targets, picker.due(), picker.time());
     save(true); screenClass(cls); } }, 'Set for this class');
   const prevBtn = h('button', { type: 'button', class: 'ghost', onclick: () => { const p = plan(); if (p) screenPreview(cls, p.pack ? getHW(p.pack) : mixHW(p)); } }, 'Preview questions and mark schemes');
   function update(){
@@ -1801,7 +1819,7 @@ function screenResults(cls, hw){
   setHW(hw);
   app.replaceChildren();
   app.append(tbar(cls.name, () => screenClass(cls), '← ' + cls.name));
-  const due = fmtDue((cls.assigned[hw.id] || {}).due), ex = (cls.assigned[hw.id] || {}).exam;
+  const due = fmtDue((cls.assigned[hw.id] || {}).due, (cls.assigned[hw.id] || {}).dueTime), ex = (cls.assigned[hw.id] || {}).exam;
   app.append(h('h1', {}, HW.title), h('p', { class: 'muted', style: 'margin:0' }, cls.name + (ex ? ` · timed exam, ${ex.minutes} minutes · open ${fmtWhen(ex.opens)} to ${fmtWhen(ex.closes)}` : due ? ' · due ' + due : '')));
   if (ex) app.append(h('p', { class: 'muted', style: 'margin:0;font-size:.92rem' }, 'Approximate grades: ' + (ex.bounds || GRADES).map(([g, v]) => `${g} ${v}%`).join(' · ') + '. Based on Claude’s marks where every part has been checked, otherwise the student’s self-marks.'));
   const studs = hwStudents(cls, hw.id);
@@ -1989,7 +2007,7 @@ function addRecaps(cls, mainId){                 // 2-3 questions per student fr
     const items = []; let marks = 0;
     for (let i = 0; i < plan.items.length && items.length < 3; i++){ items.push(plan.items[i]); marks += plan.qs[i].marks; if (items.length >= 2 && marks >= 8) break; }
     const id = createCustom(cls, 'Recap: ' + topicNamesOf(items).join(', '), items, [st.key], 'recap');
-    DB.custom[id].parent = mainId; Object.assign(cls.assigned[id], { due: cls.assigned[mainId].due || '', parent: mainId }); n++;
+    DB.custom[id].parent = mainId; Object.assign(cls.assigned[id], { due: cls.assigned[mainId].due || '', parent: mainId }, cls.assigned[mainId].dueTime ? { dueTime: cls.assigned[mainId].dueTime } : {}); n++;
   });
   return n;
 }
@@ -2004,21 +2022,21 @@ function classPicker(cls, opts){
   opts = opts || {};
   const all = myClasses().slice().sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
   const boxes = all.map(c => [c, h('input', { type: 'checkbox', id: 'for-' + c.id, checked: c.id === cls.id })]);
-  const due = opts.noDue ? null : h('input', { class: 'inp', type: 'date', id: 'set-due', style: 'width:auto' });
+  const dueIn = opts.noDue ? null : dueInputs('Due date'), due = dueIn && dueIn.el; if (dueIn) dueIn.d.id = 'set-due';
   const note = h('span', { class: 'muted', style: 'font-size:.92rem' });
   const upd = () => { const n = boxes.filter(([, b]) => b.checked).length; note.textContent = n > 1 ? `${n} classes` : ''; if (opts.onChange) opts.onChange(n); };
   boxes.forEach(([, b]) => b.addEventListener('change', upd));
   const el = h('div', { class: 'stack setfor' },
     all.length > 1 ? h('div', {}, h('span', { class: 'lab' }, 'Set for'), h('div', { class: 'io-row', style: 'gap:.3rem 1rem' }, ...boxes.map(([c, b]) => h('label', { for: b.id, class: 'tickrow' }, b, h('span', {}, c.name))), note)) : null,
-    due ? h('div', { class: 'io-row' }, h('label', { class: 'lab', for: 'set-due', style: 'margin:0' }, 'Due date'), due, h('span', { class: 'muted', style: 'font-size:.92rem' }, all.length > 1 ? 'optional · the same for every class ticked · you can change it per class afterwards' : 'optional · you can change it afterwards')) : null);
+    due ? h('div', { class: 'io-row' }, h('label', { class: 'lab', for: 'set-due', style: 'margin:0' }, 'Due date'), due, h('span', { class: 'muted', style: 'font-size:.92rem' }, all.length > 1 ? 'optional · due by 7am unless you change the time · the same for every class ticked · you can change it per class afterwards' : 'optional · due by 7am unless you change the time · you can change it afterwards')) : null);
   upd();
-  return { el, classes: () => boxes.filter(([, b]) => b.checked).map(([c]) => c), due: () => (due ? due.value : '') };
+  return { el, classes: () => boxes.filter(([, b]) => b.checked).map(([c]) => c), due: () => (dueIn ? dueIn.date() : ''), time: () => (dueIn ? dueIn.time() : '') };
 }
 // give a homework that is already set for `cls` to other classes too: same questions, each class keeps its own due date
 // (and exam times), recaps are added per class, and a class that already has it is left alone
-function setForClasses(cls, id, others, due){
+function setForClasses(cls, id, others, due, dueTime){
   const base = cls.assigned[id]; if (!base) return;
-  if (due && !base.exam) base.due = due;
+  if (due && !base.exam){ base.due = due; if (dueTime) base.dueTime = dueTime; else delete base.dueTime; }
   const done = [cls], skipped = [], recap = []; let first = '';
   const msg = c => { RECAPMSG = ''; if (!base.exam) afterClassSet(c, id); if (c === cls) first = RECAPMSG; if (RECAPMSG && !/^No recap/.test(RECAPMSG)) recap.push(`${c.name}: ${RECAPMSG.replace(/^Added a recap to the homework for /, '').replace(/:.*$/, '')}`); };
   msg(cls);
@@ -2071,7 +2089,7 @@ function screenMix(cls){
       mixPick.el,
       h('div', { class: 'io-row' },
         h('button', { type: 'button', class: 'primary', onclick: () => { const d = draft(), targets = mixPick.classes(); if (!targets.length) return; const home = targets.includes(cls) ? cls : targets[0];
-          setForClasses(home, createCustom(home, d.title, d.items, null, 'mixed'), targets, mixPick.due()); save_(); screenClass(cls); } }, 'Set'),
+          setForClasses(home, createCustom(home, d.title, d.items, null, 'mixed'), targets, mixPick.due(), mixPick.time()); save_(); screenClass(cls); } }, 'Set'),
         h('button', { type: 'button', class: 'ghost', onclick: () => { const d = draft(); screenPreview(cls, withWhy(buildHW('tmp', d.title, INTRO(fmtMins(g.total * MIN_PER_MARK)), qs.map(q => q)), d.items), () => screenMix(cls)); } }, 'Preview questions and mark schemes'),
         h('button', { type: 'button', class: 'ghost', onclick: () => screenBuilder(cls, draft()) }, 'Edit questions'),
         h('button', { type: 'button', class: 'ghost', onclick: () => { MIX.roll++; draw(); } }, 'Different questions'))].filter(Boolean));
@@ -2143,13 +2161,13 @@ function screenBuilder(cls, draft){
   function drawTray(){
     const qs = draft.items.map(it => getQ(it.sub, it.code)), marks = qs.reduce((a, q) => a + q.marks, 0);
     const move = (i, d) => { const it = draft.items.splice(i, 1)[0]; draft.items.splice(i + d, 0, it); refresh(); };
-    const due = h('input', { class: 'inp', type: 'date', style: 'width:auto', 'aria-label': 'Due date' });
+    const dueIn = dueInputs('Due date'), due = dueIn.el;
     if (!forStu && !BLD.pick) BLD.pick = classPicker(cls);
     const setBtn = h('button', { type: 'button', class: 'primary', disabled: !draft.items.length, onclick: () => {
       const t = draft.title.trim() || (forStu ? 'Improvement homework: ' : 'Custom homework: ') + topicNamesOf(draft.items).join(', ');
-      if (forStu){ const id = createCustom(cls, t, draft.items, [forStu.key], draft.kind || 'improve'); cls.assigned[id].due = due.value; save_(); screenClass(cls); return; }
+      if (forStu){ const id = createCustom(cls, t, draft.items, [forStu.key], draft.kind || 'improve'); cls.assigned[id].due = dueIn.date(); if (dueIn.time()) cls.assigned[id].dueTime = dueIn.time(); save_(); screenClass(cls); return; }
       const targets = BLD.pick.classes(); if (!targets.length) return; const home = targets.includes(cls) ? cls : targets[0];
-      const id = createCustom(home, t, draft.items, null, draft.kind || 'custom'); setForClasses(home, id, targets, BLD.pick.due()); BLD.pick = null; save_(); screenClass(cls);
+      const id = createCustom(home, t, draft.items, null, draft.kind || 'custom'); setForClasses(home, id, targets, BLD.pick.due(), BLD.pick.time()); BLD.pick = null; save_(); screenClass(cls);
     } }, forStu ? `Set for ${forStu.name}` : 'Set');
     tray.replaceChildren(h('div', { class: 'hw-row' }, h('h2', {}, 'Your homework'),
       h('span', { class: 'muted' }, `${draft.items.length} of ${draft.target} questions · ${marks} marks · about ${fmtMins(marks * MIN_PER_MARK)}`)));
@@ -2270,7 +2288,7 @@ function screenAnalysis(cls){
   wide.forEach(id => { const hw = getHW(id), rs = recs.filter(r => r.hw === id), g = group(rs, () => 1)[1], st = hwStudents(cls, id);
     const subm = st.filter(s => s.work && s.work[id] && s.work[id].submitted).length, cr = rs.filter(r => r.ai && r.self != null), nS = new Set(cr.map(r => r.stu)).size;
     const diff = nS ? cr.reduce((a, r) => a + r.self - r.got, 0) / nS : null;
-    tb.append(h('tr', {}, h('td', {}, h('button', { type: 'button', class: 'linkbtn', onclick: () => screenResults(cls, hw) }, hw.title)), h('td', {}, cls.assigned[id].due ? fmtDue(cls.assigned[id].due) : '–'),
+    tb.append(h('tr', {}, h('td', {}, h('button', { type: 'button', class: 'linkbtn', onclick: () => screenResults(cls, hw) }, hw.title)), h('td', {}, cls.assigned[id].due ? fmtDue(cls.assigned[id].due, cls.assigned[id].dueTime) : '–'),
       h('td', { class: 'num' }, `${subm}/${st.length}`), h('td', { class: 'num' }, g ? `${pc(g.got, g.marks)}%` : '–'),
       h('td', { class: 'num' }, diff == null ? '–' : (diff > 0.05 ? '+' : diff < -0.05 ? '−' : '') + Math.abs(diff).toFixed(1))));
   });
@@ -2354,11 +2372,11 @@ function screenAnalysis(cls){
           h('button', { type: 'button', class: 'linkbtn', onclick: () => screenPreview(cls, withWhy(buildHW('tmp', title, INTRO(size.short), plan.qs), plan.items), () => screenAnalysis(cls)) }, 'Preview'),
           h('button', { type: 'button', class: 'linkbtn', onclick: () => screenBuilder(cls, { title, target: plan.items.length, items: plan.items.slice(), forStudent: st.key, kind: 'improve', back: () => screenAnalysis(cls) }) }, 'Edit')) : null)));
     });
-    const ready = plans.filter(x => x.plan && !x.open), skipped = plans.filter(x => x.plan && x.open).length, due = h('input', { class: 'inp', type: 'date', style: 'width:auto', 'aria-label': 'Due date' });
+    const ready = plans.filter(x => x.plan && !x.open), skipped = plans.filter(x => x.plan && x.open).length, dueIn = dueInputs('Due date'), due = dueIn.el;
     iCard.append(...[h('div', { style: 'overflow-x:auto' }, h('table', { class: 'res' }, h('thead', {}, h('tr', {}, h('th', {}, 'Student'), h('th', {}, 'Focus (their score)'), h('th', { class: 'num' }, 'Size'), h('th'))), tb)),
       ready.length ? h('div', { class: 'io-row' }, h('span', { class: 'muted' }, 'Due'), due,
         h('button', { type: 'button', class: 'primary', onclick: () => {
-          ready.forEach(({ st, plan }) => { const id = createCustom(cls, 'Improvement homework: ' + plan.weak.map(w => topicName(w.t)).join(', '), plan.items, [st.key], 'improve'); cls.assigned[id].due = due.value; });
+          ready.forEach(({ st, plan }) => { const id = createCustom(cls, 'Improvement homework: ' + plan.weak.map(w => topicName(w.t)).join(', '), plan.items, [st.key], 'improve'); cls.assigned[id].due = dueIn.date(); if (dueIn.time()) cls.assigned[id].dueTime = dueIn.time(); });
           save_(); screenClass(cls); } }, `Set improvement homework for ${ready.length} student${ready.length === 1 ? '' : 's'}`)) : null,
       skipped ? h('p', { class: 'muted', style: 'margin:0;font-size:.92rem' }, `${skipped} student${skipped === 1 ? ' already has' : 's already have'} an improvement homework to finish, so ${skipped === 1 ? 'is' : 'are'} left out.`) : null].filter(Boolean));
   };

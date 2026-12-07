@@ -72,11 +72,11 @@ window.addEventListener('message', e => {
   else if (m.type === 'top') window.scrollTo(0, 0);
 });
 
-/* ---- the three tabs across the top of every student page ---- */
+/* ---- the four tabs across the top of every student page ---- */
 function rvNav(cur){
   const todo = ME ? myHomework().filter(r => !r.w.submitted).length : 0;
-  return h('nav', { class: 'snav', 'aria-label': 'Sections' }, [['home', 'Home', screenStudentHome], ['homework', 'Homework', screenList], ['revise', 'Revise a topic', () => screenRevise()]].map(([k, t, go]) =>
-    h('button', { type: 'button', 'aria-current': k === cur ? 'page' : null, onclick: () => { rvPush(); window.scrollTo(0, 0); go(); } }, t,
+  return h('nav', { class: 'snav', 'aria-label': 'Sections' }, [['home', 'Home', screenStudentHome], ['homework', 'Homework', screenList], ['revise', 'Revise a topic', () => screenRevise()], ['papers', 'Past Papers', () => screenPastPapers()]].map(([k, t, go]) =>
+    h('button', { type: 'button', 'aria-current': k === cur ? 'page' : null, onclick: () => { rvPush(); ppFlush(); window.scrollTo(0, 0); go(); } }, t,
       k === 'homework' && todo ? h('span', { class: 'n', 'aria-label': `, ${todo} to do` }, String(todo)) : null)));
 }
 
@@ -100,7 +100,7 @@ function rvMyMarks(rows){
 // what the hammer says on the student Home: the most useful thing first (overdue, due soon), otherwise a weak area, a pun or a welcome
 function htHomeLine(todo, next, weak){
   const nm = /^\d+$/.test(ME.name || '') ? '' : String(ME.name || '').split(' ')[0];
-  const lateRow = todo.find(r => r.due && r.due < today()), tmrw = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+  const lateRow = todo.find(r => isLate(r.due, r.dueTime)), tmrw = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
   const day = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' });
   let mood = 'happy', line = '';
   if (lateRow){ mood = 'thinking'; line = HT.say('overdue', { topic: htShort(lateRow.hw.title) }); }
@@ -117,16 +117,16 @@ function screenStudentHome(){
   stopExamWatch();
   if (fresh('student', screenStudentHome)) return;
   app.replaceChildren(); window.scrollTo(0, 0);
-  const rows = myHomework(), todo = rows.filter(r => !r.w.submitted), late = todo.filter(r => r.due && r.due < today()).length;
+  const rows = myHomework(), todo = rows.filter(r => !r.w.submitted), late = todo.filter(r => isLate(r.due, r.dueTime)).length;
   const P = rvMine() || {}, C = rvCourse(P), marks = rvMyMarks(rows), weak = marks.filter(x => x.p < 75).slice(0, 3);
   const first = /^\d+$/.test(ME.name || '') ? '' : ', ' + String(ME.name || '').split(' ')[0], hr = new Date().getHours();
-  const next = todo.filter(r => r.due && r.due >= today()).sort((a, b) => a.due.localeCompare(b.due))[0];
+  const next = todo.filter(r => r.due && !isLate(r.due, r.dueTime)).sort((a, b) => dueMs(a.due, a.dueTime) - dueMs(b.due, b.dueTime))[0];
   app.append(topbar(whoAmI(), null, 'home'), h('section', { class: 'ht-hero' },
     h('div', {}, h('h1', {}, (hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening') + first), h('p', { class: 'sub' }, new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))),
     h('div', { html: htHomeLine(todo, next, weak) })));
   const jump = (lab, val, sub, go, cls) => h('button', { type: 'button', class: 'tile rv-jump' + (cls ? ' ' + cls : ''), onclick: go }, h('div', { class: 'tile-v' }, val), h('div', { class: 'tile-l' }, lab), h('div', { class: 'tile-s' }, sub));
   app.append(h('div', { class: 'tiles' },
-    jump(todo.length === 1 ? 'Homework to do' : 'Homeworks to do', String(todo.length), (late ? `${late} overdue · ` : '') + (next ? 'next due ' + fmtDue(next.due) : todo.length ? 'no due date' : 'you are up to date'), () => screenList(), late ? 'warn' : ''),
+    jump(todo.length === 1 ? 'Homework to do' : 'Homeworks to do', String(todo.length), (late ? `${late} overdue · ` : '') + (next ? 'next due ' + fmtDue(next.due, next.dueTime) : todo.length ? 'no due date' : 'you are up to date'), () => screenList(), late ? 'warn' : ''),
     jump(weak.length === 1 ? 'Area to work on' : 'Areas to work on', String(weak.length), marks.length ? 'under 75% in your homework' : 'once homework is marked', () => document.getElementById('rv-areas').scrollIntoView({ behavior: 'smooth' }), weak.length ? 'warn' : ''),
     jump('Sub-topics fully revised', `${C.done} of ${C.subs.length}`, `${C.started} started · ${C.pct}% of the course`, () => document.getElementById('rv-rev').scrollIntoView({ behavior: 'smooth' }), 'good')));
 

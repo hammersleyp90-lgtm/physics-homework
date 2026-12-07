@@ -33,7 +33,7 @@ and sets it live; everything can be edited first.
 
 ## Student Home and revision
 
-Students now land on **Home** after logging in, with three tabs across the top: **Home**, **Homework** and **Revise a topic**.
+Students now land on **Home** after logging in, with tabs across the top: **Home**, **Homework**, **Revise a topic** and **Past Papers**.
 Home shows the homework they have to do, their weakest sub-topics from their own homework marks (under 75%, with a button
 that opens the right revision page) and how much revision they have done. The tabs are hidden inside a homework or exam.
 
@@ -70,3 +70,19 @@ Teachers have a yellow **Student view** button in the top bar. It shows the stud
 - **Back to teacher view** in the yellow strip, or refreshing the page, returns to the teacher's own view, still signed in.
 
 The code is in `student-view.js`.
+
+## Past Papers
+
+Students have a fourth tab, **Past Papers**: pick Paper 1, 2 or 3, then a year, answer the whole paper (typing, or drawing on the scribble pad), lock it in, then go through the mark scheme one question at a time and self-mark. While marking they can jump to any question with the buttons at the top.
+
+These are **not actual AQA past papers**. Every paper is an original practice paper based on the AQA paper from that series: the same skills, style and marks, with different questions, numbers and diagrams. The pages say so on the first page, on each list of years and before a paper is started.
+
+- `pastpapers.html` holds the papers. It is built from the sources in `pastpapers/` with `python3 pastpapers/build-live.py .` (run from this folder). Opened on its own, attempts are kept on that device only.
+- `pp.js` holds the tab: it shows `pastpapers.html` in a frame, hands it the student's saved attempts and saves every change to their login.
+- Attempts are `pp` rows, one per student and paper, written only by `hw_pp_save` in `supabase/schema.sql`. Each change is also kept on the device until it has been sent, so nothing is lost if the connection drops.
+- Teachers do not see past paper attempts yet, and the teacher pages do not load them. Removing a student removes their attempts.
+- In Student view the tab shows an example finished paper, and nothing is saved.
+
+## Due times
+
+A homework is due at a time on its due date. Picking a date fills in **7am**; the time box beside it changes it. Students see "Due Monday 14 December, 7am" and the homework counts as overdue from that time. Homework set before times were added has no time and stays due until the end of its day, unless a time is added on the class page. Timed exams are unchanged (they close at their own closing time).
