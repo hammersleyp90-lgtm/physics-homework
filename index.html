@@ -178,7 +178,7 @@ textarea.green:focus{outline:none;box-shadow:inset 3px 0 0 var(--green)}
 .tool[aria-pressed="true"]{border-color:var(--ink);background:var(--tint)}
 .tools.g .tool[aria-pressed="true"]{border-color:var(--green);color:var(--green);background:var(--green-tint)}
 .tools .sp{flex:1}
-.pad{position:relative;background:#fff;touch-action:none}
+.pad{position:relative;background:#fff;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .pad canvas{display:block;width:100%;aspect-ratio:800/380;cursor:crosshair}
 .pad.ro canvas{cursor:default}
 .pad.scroll{touch-action:auto}
@@ -335,6 +335,7 @@ table.rv-detail{table-layout:fixed;width:100%;min-width:680px} table.rv-detail t
 <script src="er.js"></script>
 <script src="rev-index.js"></script>
 <script src="hammer.js"></script>
+<script src="ink.js"></script>
 <script src="student-home.js"></script>
 <script src="student-view.js"></script>
 <script src="pp.js"></script>
@@ -725,33 +726,48 @@ function makePad(st, opts){
     st.strokes.forEach(stroke);
   }
   const pos = e => { const r = cv.getBoundingClientRect(); return [Math.round((e.clientX - r.left) / r.width * LW * 10) / 10, Math.round((e.clientY - r.top) / r.width * LW * 10) / 10]; };
-  function eraseAt(x, y){
+  function eraseAt(x, y, quiet){
     const before = st.strokes.length;
     st.strokes = st.strokes.filter(s => {
       if (s.c !== phase()) return true;               // never touch work from the other phase
       if (s.t) return Math.hypot(s.x - x, s.y - y) > 20;
       for (let i = 0; i < s.p.length; i += 2) if (Math.hypot(s.p[i] - x, s.p[i + 1] - y) < 12) return false;
       return true; });
-    if (st.strokes.length !== before){ redraw(); opts.onChange(); }
+    if (st.strokes.length !== before){ redraw(); if (!quiet) opts.onChange(); }
   }
   if (!opts.readOnly){
-    cv.addEventListener('pointerdown', e => {
-      if (!drawOn) return;
-      e.preventDefault(); cv.setPointerCapture(e.pointerId); const [x, y] = pos(e);
-      if (tool === 'pen'){ cur = { c: phase(), p: [x, y] }; st.strokes.push(cur); stroke(cur); }
-      else if (tool === 'eraser'){ cur = 'erase'; eraseAt(x, y); }
-      else { st.strokes.push({ c: 'g', t: tool, x, y }); redraw(); opts.onChange(); }
+    // which contacts may draw (pen over palm, one stroke per contact) is decided in ink.js; this says what a stroke does.
+    // Every stroke can be taken back whole: a hand that started drawing before the pen landed leaves nothing behind.
+    let before = null, tickAt = null;
+    const same = (a, b) => a.length === b.length && a.every((s, i) => s === b[i]);
+    InkInput.attach(cv, {
+      enabled: () => drawOn,
+      start(e){
+        const [x, y] = pos(e); before = st.strokes.slice(); tickAt = null;
+        if (tool === 'pen'){ cur = { c: phase(), p: [x, y] }; st.strokes.push(cur); stroke(cur); }
+        else if (tool === 'eraser'){ cur = 'erase'; eraseAt(x, y, true); }
+        else { cur = 'mark'; tickAt = [x, y]; }                      // a tick or cross goes down when the contact lifts
+      },
+      move(e){
+        if (!cur || cur === 'mark') return; const [x, y] = pos(e);
+        if (cur === 'erase') return eraseAt(x, y, true);
+        const p = cur.p, lx = p[p.length - 2], ly = p[p.length - 1]; if (Math.hypot(x - lx, y - ly) < 1.5) return;
+        p.push(x, y);
+        ctx.strokeStyle = cur.c === 'g' ? GREEN : INK; ctx.lineWidth = cur.c === 'g' ? 3 : 2.6; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(x, y); ctx.stroke();
+      },
+      end(){
+        if (cur === 'mark' && tickAt){ st.strokes.push({ c: 'g', t: tool, x: tickAt[0], y: tickAt[1] }); redraw(); }
+        const pre = before, post = st.strokes.slice(), changed = !same(pre, post); cur = null; before = null;
+        if (!changed) return null;
+        opts.onChange();
+        return () => { if (same(st.strokes, post)){ st.strokes = pre; redraw(); opts.onChange(); } };
+      },
+      cancel(){
+        const changed = before && !same(before, st.strokes); if (before) st.strokes = before;
+        cur = null; before = null; redraw(); if (changed) opts.onChange();
+      }
     });
-    cv.addEventListener('pointermove', e => {
-      if (!cur) return; const [x, y] = pos(e);
-      if (cur === 'erase') return eraseAt(x, y);
-      const p = cur.p, lx = p[p.length - 2], ly = p[p.length - 1]; if (Math.hypot(x - lx, y - ly) < 1.5) return;
-      p.push(x, y);
-      ctx.strokeStyle = cur.c === 'g' ? GREEN : INK; ctx.lineWidth = cur.c === 'g' ? 3 : 2.6; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(x, y); ctx.stroke();
-    });
-    const end = () => { if (cur && cur !== 'erase') opts.onChange(); cur = null; };
-    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
   }
   new ResizeObserver(redraw).observe(cv);
 

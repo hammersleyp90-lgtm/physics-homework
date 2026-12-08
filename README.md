@@ -71,6 +71,16 @@ Teachers have a yellow **Student view** button in the top bar. It shows the stud
 
 The code is in `student-view.js`.
 
+## Drawing pads
+
+Every scribble pad (homework and Past Papers) takes its input through `ink.js`, which stops a hand resting on the screen from drawing:
+
+- Each stroke follows only the finger, pen or mouse that started it, so two contacts are never joined by a line.
+- A pen always wins: a mark from a hand that touched down just before the pen is removed, and touches don't draw for a few minutes after the pen was last used.
+- The side of a hand (a contact bigger than a fingertip), two touches landing together, and touches the browser cancels never leave a mark. A second finger landing part-way through a finger stroke stops it without joining anything to it.
+- On a touch screen each pad starts with "Tap to draw" so the page can still be scrolled with a finger; "Done drawing" switches it back.
+- Ticks and crosses go down when the pen lifts, so a palm can't place one.
+
 ## Past Papers
 
 Students have a fourth tab, **Past Papers**: pick Paper 1, 2 or 3, then a year, answer the whole paper (typing, or drawing on the scribble pad), lock it in, then go through the mark scheme one question at a time and self-mark. While marking they can jump to any question with the buttons at the top.

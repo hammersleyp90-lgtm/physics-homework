@@ -126,6 +126,11 @@ svg.ck{display:block;height:auto;color:var(--ink)}
 .mini{border:0;background:transparent;color:var(--accent);font-weight:700;font-size:.85rem;padding:4px 8px;border-radius:99px}
 .padsvg{display:block;width:100%;height:auto;touch-action:none;cursor:crosshair;color:var(--ink);background-image:linear-gradient(var(--rule) 1px,transparent 1px),linear-gradient(90deg,var(--rule) 1px,transparent 1px);background-size:24px 24px}
 .padwrap{position:relative;background:var(--paper)}
+.padarea{position:relative;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.padarea.scroll .padsvg{touch-action:auto}
+.padtap{position:absolute;inset:0;display:grid;place-items:center;width:100%;background:rgba(255,255,255,.5);border:0;border-radius:0;padding:0;cursor:pointer;color:#1E1442;font-weight:700}
+.padtap span{background:#fff;border:1.5px solid var(--rule);border-radius:999px;padding:8px 18px;box-shadow:0 2px 0 rgba(0,0,0,.08)}
+.padtap[hidden],.mini[hidden]{display:none}
 .padbg svg{display:block;width:100%;height:auto;color:var(--ink)}
 .padbg figcaption{display:none}
 .padwrap .padsvg{position:absolute;inset:0;width:100%;height:100%;background:none}
@@ -400,6 +405,99 @@ function pop(mood, text){
 // homework titles carry extras after ' · ' (length, pack): the hammer just says the topic part
 window.htShort = t => String(t || '').split(' · ')[0];
 window.HT = { svg, say, pun, speak, pop, LINES };
+})();
+
+/* ================= ink: pen, finger and mouse input for every drawing pad =================
+   Used by the homework scribble pads (index.html) and the Past Papers scribble pads (pastpapers.html).
+
+   The pad says what a stroke does (start / move / end / cancel); this file decides which contacts are allowed
+   to draw. The rules, so that a hand resting on the screen never draws:
+   - Only one contact draws at a time, and each stroke only ever follows the contact that started it. Points from
+     any other contact are never added to it, so two contacts can never be joined by a line.
+   - A pen always wins. If a finger or palm is part-way through a stroke when a pen touches down, that stroke is
+     removed; so is a short touch that ended just before the pen came down (the side of the hand landing first).
+   - Once a pen has been used, touches do not draw for the next few minutes, so a palm or knuckle resting on the
+     page while writing is ignored. Drawing with a finger works again after that, for students without a pen.
+   - A contact larger than a fingertip (the side of a hand) never draws, and is removed if it grows mid-stroke.
+   - A second finger or palm landing during a finger stroke stops drawing until every touch has lifted. The stroke
+     is kept if it was already under way, and removed if it had only just started (a hand landing).
+   - If the browser cancels a contact (it decided it was a palm or a gesture), its stroke is removed.
+   - Only the main mouse button draws. */
+const InkInput = (() => {
+  const PEN_HOLD = 3 * 60 * 1000;   // touches stay off for this long after the pen was last used
+  const PALM = 36;                  // contact width or height (CSS px) above this is not a fingertip
+  const YOUNG = 220;                // ms: a finger stroke this new when a second touch lands is treated as a hand landing
+  const LATE = 700;                 // ms: a touch stroke that ended this soon before a pen touches down is removed
+  let penAt = 0;
+  try { penAt = +sessionStorage.getItem('ink-pen') || 0; } catch (e) {}
+  const penUsed = () => { penAt = Date.now(); try { sessionStorage.setItem('ink-pen', String(penAt)); } catch (e) {} };
+  const penRecent = () => Date.now() - penAt < PEN_HOLD;
+  const big = e => e.pointerType === 'touch' && ((e.width || 0) > PALM || (e.height || 0) > PALM);
+  const points = e => { let l = []; try { l = e.getCoalescedEvents ? e.getCoalescedEvents() : []; } catch (x) {} return l && l.length ? l : [e]; };
+
+  // el: the element drawn on. pad: { enabled() → bool, start(e), move(e), end() → undo function or nothing, cancel() }
+  function attach(el, pad){
+    let active = null;                // the one contact that is drawing: { id, type, t0 }
+    const down = new Map();           // every contact currently on this pad → its pointerType
+    let blocked = false;              // touches ignored until all of them have lifted
+    let recent = null;                // { at, undo } for the last touch stroke that ended normally
+
+    const cancel = () => { if (active){ active = null; pad.cancel(); } };
+    const begin = e => { active = { id: e.pointerId, type: e.pointerType, t0: performance.now() }; pad.start(e); };
+    const touchesDown = () => { let n = 0; down.forEach(t => { if (t === 'touch') n++; }); return n; };
+
+    el.addEventListener('pointerdown', e => {
+      if (!pad.enabled()) return;
+      e.preventDefault();
+      down.set(e.pointerId, e.pointerType);
+      try { el.setPointerCapture(e.pointerId); } catch (x) {}       // its lift is seen here even if it slides off the pad
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.pointerType === 'pen'){
+        penUsed();
+        if (active && active.type !== 'pen') cancel();                // a hand got there first
+        if (recent && performance.now() - recent.at < LATE){ const u = recent.undo; recent = null; if (u) u(); }
+        if (!active) begin(e);
+        return;
+      }
+      if (e.pointerType === 'touch'){
+        if (touchesDown() > 1){                                       // a second touch: a hand landing, or a pinch
+          blocked = true;
+          if (active && active.type === 'touch'){
+            if (performance.now() - active.t0 < YOUNG) cancel();
+            else { active = null; pad.end(); recent = null; }
+          }
+          return;
+        }
+        if (blocked || penRecent() || big(e)) return;
+      }
+      if (!active) begin(e);
+    }, { passive: false });
+
+    el.addEventListener('pointermove', e => {
+      if (!active || e.pointerId !== active.id) return;               // only the contact that started the stroke moves it
+      if (active.type === 'pen') penUsed();
+      if (big(e)) return cancel();
+      e.preventDefault();
+      points(e).forEach(p => pad.move(p));
+    }, { passive: false });
+
+    const lift = (e, cancelled) => {
+      down.delete(e.pointerId);
+      if (!touchesDown()) blocked = false;
+      if (!active || e.pointerId !== active.id) return;
+      if (cancelled) return cancel();
+      const type = active.type; active = null;
+      const undo = pad.end();
+      recent = type === 'touch' ? { at: performance.now(), undo } : null;
+    };
+    el.addEventListener('pointerup', e => lift(e, false));
+    el.addEventListener('pointercancel', e => lift(e, true));
+    el.addEventListener('lostpointercapture', e => { if (down.has(e.pointerId)) lift(e, false); });
+    // older iPad browsers can still scroll the page from an Apple Pencil even though the pad says not to
+    el.addEventListener('touchmove', e => { if (pad.enabled() && e.cancelable) e.preventDefault(); }, { passive: false });
+    return { busy: () => !!active };
+  }
+  return { attach };
 })();
 </script>
 <script>/* Helpers for writing papers compactly. S = structured part, M = multiple-choice part, QN = question, SB = Section B. */
@@ -3318,16 +3416,38 @@ function padSvg(strokes, x){
 function pad(x){
   const id = x.id, strokes = (CUR.pads = CUR.pads || {})[id] = CUR.pads[id] || [];
   const box = padSvg(strokes, x), svg = box._svg || box; svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Scribble pad for ' + id + '. Draw with a mouse, finger or stylus.');
-  let cur = null, el = null;
+  const NS = 'http://www.w3.org/2000/svg';
   const pt = e => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) * svg._w / r.width, (e.clientY - r.top) * svg._h / r.height]; };
-  svg.addEventListener('pointerdown', e => { e.preventDefault(); svg.setPointerCapture(e.pointerId); cur = [pt(e)]; strokes.push(cur);
-    el = document.createElementNS('http://www.w3.org/2000/svg', 'path'); svg.append(el); });
-  svg.addEventListener('pointermove', e => { if (!cur) return; cur.push(pt(e)); el.setAttribute('d', padPath(cur)); });
-  const end = () => { if (!cur) return; if (cur.length === 1){ cur.push([cur[0][0] + .5, cur[0][1] + .5]); el.setAttribute('d', padPath(cur)); } cur = null; upd(); };
-  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
-  const redraw = () => { svg.querySelectorAll('path').forEach(p => p.remove()); strokes.forEach(st => { const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', padPath(st)); svg.append(p); }); upd(); };
+  const redraw = () => { svg.querySelectorAll('path').forEach(p => p.remove()); strokes.forEach(st => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', padPath(st)); svg.append(p); }); upd(); };
+  // on a touch screen a finger on the pad would stop the page scrolling, so drawing is switched on first
+  const coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+  let drawOn = !coarse;
+  const wrap = h('div', { class: 'padarea' + (coarse ? ' scroll' : '') }, box);
+  const tap = coarse ? h('button', { type: 'button', class: 'padtap', onclick: () => setDraw(true) }, h('span', {}, 'Tap to draw')) : null;
+  const done = coarse ? h('button', { type: 'button', class: 'mini', hidden: true, onclick: () => setDraw(false) }, 'Done drawing') : null;
+  function setDraw(on){ drawOn = on; wrap.classList.toggle('scroll', !on); if (tap) tap.hidden = on; if (done) done.hidden = !on; }
+  if (tap) wrap.append(tap);
+  // which contacts may draw (pen over palm, one stroke per contact) is decided in ink.js
+  let cur = null, el = null;
+  InkInput.attach(svg, {
+    enabled: () => drawOn,
+    start(e){ cur = [pt(e)]; strokes.push(cur); el = document.createElementNS(NS, 'path'); svg.append(el); },
+    move(e){ if (!cur) return; const p = pt(e), l = cur[cur.length - 1]; if (Math.hypot(p[0] - l[0], p[1] - l[1]) < 0.8) return; cur.push(p); el.setAttribute('d', padPath(cur)); },
+    end(){
+      if (!cur) return null; const s = cur, path = el; cur = el = null;
+      if (s.length === 1){ s.push([s[0][0] + .5, s[0][1] + .5]); path.setAttribute('d', padPath(s)); }
+      upd();
+      return () => { const i = strokes.indexOf(s); if (i >= 0){ strokes.splice(i, 1); redraw(); } };
+    },
+    cancel(){ if (cur){ const i = strokes.indexOf(cur); if (i >= 0) strokes.splice(i, 1); } cur = el = null; redraw(); }
+  });
+  let armed = false;
+  const clr = h('button', { type: 'button', class: 'mini', onclick: () => {
+    if (!strokes.length) return;
+    if (!armed){ armed = true; clr.textContent = 'Clear all?'; setTimeout(() => { armed = false; clr.textContent = 'Clear'; }, 2500); return; }
+    armed = false; clr.textContent = 'Clear'; strokes.length = 0; redraw(); } }, 'Clear');
   return h('div', { class: 'pad' }, h('div', { class: 'padbar' }, h('span', { class: 'lab' }, x.padbg ? 'Scribble pad · draw on top of this' : 'Scribble pad'),
-    h('span', {}, h('button', { type: 'button', class: 'mini', onclick: () => { strokes.pop(); redraw(); } }, 'Undo'), h('button', { type: 'button', class: 'mini', onclick: () => { strokes.length = 0; redraw(); } }, 'Clear'))), box);
+    h('span', {}, done, h('button', { type: 'button', class: 'mini', onclick: () => { strokes.pop(); redraw(); } }, 'Undo'), clr)), wrap);
 }
 function questionCard(q, locked){
   return h('div', { class: 'card qcard' }, h('p', { class: 'intro', html: q.intro }), q.fig ? fig(q.fig) : null,

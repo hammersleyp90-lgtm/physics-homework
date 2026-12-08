@@ -15,7 +15,7 @@ assert s.count('<title>') == 1
 s = s[:s.index('<title>')] + '<title>HammerTime Physics · Past Papers</title>' + s[s.index('</title>') + 8:]
 s = s.replace('</style>', 'html.framed .appbar{display:none}\n</style>', 1)
 parts = {
-    'HAMMERJS': open(os.path.join(site, 'hammer.js'), encoding='utf-8').read(),
+    'HAMMERJS': open(os.path.join(site, 'hammer.js'), encoding='utf-8').read() + '\n' + open(os.path.join(site, 'ink.js'), encoding='utf-8').read(),
     'HELPERSJS': R('p1/00-helpers.js') + R('p1c/00-ck.js') + R('p1c/10-mcqfigs.js'),
     'PAPERJS': R('paper1-2024.js'),
     'PAPERSALL': F([f for f in G('p1/*.js') + G('p2/*.js') + G('p3/*.js') if '00-helpers' not in f]),
