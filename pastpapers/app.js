@@ -173,16 +173,38 @@ function padSvg(strokes, x){
 function pad(x){
   const id = x.id, strokes = (CUR.pads = CUR.pads || {})[id] = CUR.pads[id] || [];
   const box = padSvg(strokes, x), svg = box._svg || box; svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Scribble pad for ' + id + '. Draw with a mouse, finger or stylus.');
-  let cur = null, el = null;
+  const NS = 'http://www.w3.org/2000/svg';
   const pt = e => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) * svg._w / r.width, (e.clientY - r.top) * svg._h / r.height]; };
-  svg.addEventListener('pointerdown', e => { e.preventDefault(); svg.setPointerCapture(e.pointerId); cur = [pt(e)]; strokes.push(cur);
-    el = document.createElementNS('http://www.w3.org/2000/svg', 'path'); svg.append(el); });
-  svg.addEventListener('pointermove', e => { if (!cur) return; cur.push(pt(e)); el.setAttribute('d', padPath(cur)); });
-  const end = () => { if (!cur) return; if (cur.length === 1){ cur.push([cur[0][0] + .5, cur[0][1] + .5]); el.setAttribute('d', padPath(cur)); } cur = null; upd(); };
-  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
-  const redraw = () => { svg.querySelectorAll('path').forEach(p => p.remove()); strokes.forEach(st => { const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', padPath(st)); svg.append(p); }); upd(); };
+  const redraw = () => { svg.querySelectorAll('path').forEach(p => p.remove()); strokes.forEach(st => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', padPath(st)); svg.append(p); }); upd(); };
+  // on a touch screen a finger on the pad would stop the page scrolling, so drawing is switched on first
+  const coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+  let drawOn = !coarse;
+  const wrap = h('div', { class: 'padarea' + (coarse ? ' scroll' : '') }, box);
+  const tap = coarse ? h('button', { type: 'button', class: 'padtap', onclick: () => setDraw(true) }, h('span', {}, 'Tap to draw')) : null;
+  const done = coarse ? h('button', { type: 'button', class: 'mini', hidden: true, onclick: () => setDraw(false) }, 'Done drawing') : null;
+  function setDraw(on){ drawOn = on; wrap.classList.toggle('scroll', !on); if (tap) tap.hidden = on; if (done) done.hidden = !on; }
+  if (tap) wrap.append(tap);
+  // which contacts may draw (pen over palm, one stroke per contact) is decided in ink.js
+  let cur = null, el = null;
+  InkInput.attach(svg, {
+    enabled: () => drawOn,
+    start(e){ cur = [pt(e)]; strokes.push(cur); el = document.createElementNS(NS, 'path'); svg.append(el); },
+    move(e){ if (!cur) return; const p = pt(e), l = cur[cur.length - 1]; if (Math.hypot(p[0] - l[0], p[1] - l[1]) < 0.8) return; cur.push(p); el.setAttribute('d', padPath(cur)); },
+    end(){
+      if (!cur) return null; const s = cur, path = el; cur = el = null;
+      if (s.length === 1){ s.push([s[0][0] + .5, s[0][1] + .5]); path.setAttribute('d', padPath(s)); }
+      upd();
+      return () => { const i = strokes.indexOf(s); if (i >= 0){ strokes.splice(i, 1); redraw(); } };
+    },
+    cancel(){ if (cur){ const i = strokes.indexOf(cur); if (i >= 0) strokes.splice(i, 1); } cur = el = null; redraw(); }
+  });
+  let armed = false;
+  const clr = h('button', { type: 'button', class: 'mini', onclick: () => {
+    if (!strokes.length) return;
+    if (!armed){ armed = true; clr.textContent = 'Clear all?'; setTimeout(() => { armed = false; clr.textContent = 'Clear'; }, 2500); return; }
+    armed = false; clr.textContent = 'Clear'; strokes.length = 0; redraw(); } }, 'Clear');
   return h('div', { class: 'pad' }, h('div', { class: 'padbar' }, h('span', { class: 'lab' }, x.padbg ? 'Scribble pad · draw on top of this' : 'Scribble pad'),
-    h('span', {}, h('button', { type: 'button', class: 'mini', onclick: () => { strokes.pop(); redraw(); } }, 'Undo'), h('button', { type: 'button', class: 'mini', onclick: () => { strokes.length = 0; redraw(); } }, 'Clear'))), box);
+    h('span', {}, done, h('button', { type: 'button', class: 'mini', onclick: () => { strokes.pop(); redraw(); } }, 'Undo'), clr)), wrap);
 }
 function questionCard(q, locked){
   return h('div', { class: 'card qcard' }, h('p', { class: 'intro', html: q.intro }), q.fig ? fig(q.fig) : null,
