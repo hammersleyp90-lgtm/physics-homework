@@ -16,6 +16,8 @@ ALLPAPERS.forEach(P => {
   READY[P.paper + '|' + P.year] = P; });
 // Paper 3 Section B (Astrophysics)
 Object.values(READY).forEach(P => { const b = P.paper === 3 && SEC3B[P.year]; if (b){ P.questions = P.questions.concat(b); P.time = 120; P.total = P.questions.reduce((t, q) => t + q.parts.reduce((u, x) => u + x.m, 0), 0); } });
+// significant figures: say how many, and one more than the value shown for "show that" (sfrules.js)
+if (typeof SFRULES !== 'undefined') Object.values(READY).forEach(P => P.questions.forEach(q => (q.parts || []).forEach(x => { if (!x.opts) SFRULES.part(x, q); })));
 const QL = q => /^B/.test(q.n) ? 'B' + q.n.slice(1) : +q.n;
 // multiple choice matched question-by-question to each real paper
 Object.values(READY).forEach(P => { const b = P.paper === 1 && SECB[P.year]; if (b){ P.questions[P.questions.length - 1].parts = b; P.total = P.questions.reduce((t, q) => t + q.parts.reduce((u, x) => u + x.m, 0), 0); } });

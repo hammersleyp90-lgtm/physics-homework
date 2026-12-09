@@ -71,6 +71,18 @@ Teachers have a yellow **Student view** button in the top bar. It shows the stud
 
 The code is in `student-view.js`.
 
+## Significant figures
+
+`sfrules.js` is applied to every question as it is made (homework banks, Revise a topic questions, the question generators and Past Papers):
+
+- A question that has a significant-figure mark tells students how many figures to give ("Give your answer to 3 significant figures"), never "an appropriate number", and never fewer than 2. Only that number gets the mark.
+- A numerical "show that" question tells students to work the answer to one more significant figure than the value shown ("Show your answer to 3 significant figures: one more than the value given"), and the mark scheme shows the value to that many figures. Derivations and "show that it is conserved/proportional" questions are left alone. A part can opt out with `noShowSf: true` (used for "show that n = 6 dice").
+- Homework questions are rebuilt from their template and seed each time they are shown, so this covers homework already set.
+
+## Loading the Revise a topic and Past Papers tabs
+
+These tabs load a large page in a frame. While it loads the tab says so (and after a while suggests checking the connection, with Try again), instead of showing a blank space. The revision page is fetched in the background after a student has been on Home for 10 seconds, so it usually opens straight away. Inside the platform the revision page waits for the student's progress before showing anything, and asks again until it arrives, so a save can never replace their progress with a blank one.
+
 ## Drawing pads
 
 Every scribble pad (homework and Past Papers) takes its input through `ink.js`, which stops a hand resting on the screen from drawing:

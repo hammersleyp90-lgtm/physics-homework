@@ -280,6 +280,11 @@ ol.trayl li > div:first-child{min-width:0}
 .snav .n{display:inline-block;min-width:1.5em;margin-left:7px;padding:0 6px;border-radius:99px;background:var(--trace);color:#0b1026;font-size:.76rem;font-weight:700;text-align:center}
 .revframe{display:block;width:100%;height:900px;border:0;background:transparent}
 .ppframe{display:block;width:100%;height:80vh;border:0;background:transparent}
+.revframe.loading,.ppframe.loading{height:0!important;visibility:hidden}
+.frameload{display:flex;align-items:center;gap:14px;margin-top:12px}
+.frameload .spin{flex:none;width:26px;height:26px;border-radius:50%;border:3px solid var(--rule,#ddd);border-top-color:var(--pop,#5B3DF5);animation:fl-spin .9s linear infinite}
+@keyframes fl-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.frameload .spin{animation:none;border-top-color:var(--rule,#ddd)}}
 button.rv-jump{display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer} button.rv-jump:hover{border-color:var(--accent);border-top-color:var(--accent)}
 .tile.warn{border-top-color:var(--warn)} .tile.good{border-top-color:var(--green)}
 .rv-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 14px}
@@ -331,6 +336,7 @@ table.rv-detail{table-layout:fixed;width:100%;min-width:680px} table.rv-detail t
 <script src="bank-thm.js"></script>
 <script src="bank-fmx.js"></script>
 <script src="bank-ast.js"></script>
+<script src="sfrules.js"></script>
 <script src="er-bank.js"></script>
 <script src="er.js"></script>
 <script src="rev-index.js"></script>
@@ -2476,7 +2482,7 @@ function demoAnswer(P, got, rnd, pick, weakCorr){
     if (k === 'zero'){ out.text = `${lhs}${sci3(R.ans * pick([2, .5, 4]))} ${unit}`; out.note = 'No valid working and the final answer is wrong: wrong equation or rearrangement used.'; out.green = weakCorr ? weakText : `I used the wrong equation. It should be: ${lines[0]}. Answer ${show} ${unit}.`; }
     if (k === 'pow10'){ out.text = working.concat([`${lhs}${sci3(R.ans * pick([100, 1000, .001, .01]))} ${unit}`]).join('\n'); out.note = 'Power-of-ten error: a prefix (such as c, m, k or μ) was not converted to the base unit.'; out.green = weakCorr ? weakText : `Correct answer: ${show} ${unit}. I forgot to convert the prefix to the base unit before substituting.`; }
     if (k === 'arith'){ out.text = working.concat([`${lhs}${sci3(R.ans * pick([1.5, .6, 1.1]))} ${unit}`]).join('\n'); out.note = 'Substitution correct, but an arithmetic slip in the final step gave the wrong answer.'; out.green = weakCorr ? weakText : `Correct answer: ${show} ${unit}. I typed it into my calculator wrong, so I should check the last step.`; }
-    if (k === 'sf'){ out.text = lines.join('\n') + `\n${lhs}${Number(R.ans.toPrecision(5))} ${unit}`; out.note = 'Final answer not given to an appropriate number of significant figures.'; out.green = weakCorr ? weakText : `Should be given as ${show} ${unit}, to the same number of significant figures as the data.`; }
+    if (k === 'sf'){ out.text = lines.join('\n') + `\n${lhs}${Number(R.ans.toPrecision(5))} ${unit}`; out.note = 'Final answer not given to the number of significant figures asked for.'; out.green = weakCorr ? weakText : `Should be given as ${show} ${unit}, to the same number of significant figures as the data.`; }
     if (k === 'unit'){ out.text = working.concat([`${lhs}${show}`]).join('\n'); out.note = 'Unit missing from the final answer.'; out.green = weakCorr ? weakText : `I left off the unit. It should be ${show} ${unit}.`; }
     return out;
   }

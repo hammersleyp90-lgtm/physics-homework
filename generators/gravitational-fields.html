@@ -118,6 +118,7 @@ ol.parts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;g
     <div id="set" class="sheets"></div>
   </div>
 </div>
+<script src="../sfrules.js"></script>
 <script>
 'use strict';
 'use strict';
@@ -1287,6 +1288,7 @@ function makeQuestion(tpl, seed, opts){
   return q;
 }
 const ENGINE = { STATS, genOnly, disp, N, A, plain, sfRange, unitOk, sfOk, normUnit, SI_UNITS, makeQuestion, checkAnswer, TEMPLATES, TOPICS, sig, Scene, T, graph, scope, LAST, fx, tight };
+if (typeof SFRULES !== "undefined") SFRULES.wrap(ENGINE);   // say how many significant figures; one more for "show that"
 if (typeof module !== 'undefined') module.exports = ENGINE;
 
 

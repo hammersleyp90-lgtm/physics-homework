@@ -117,6 +117,7 @@ ol.parts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;g
     <div id="set" class="sheets"></div>
   </div>
 </div>
+<script src="../sfrules.js"></script>
 <script>
 'use strict';
 /* ---------- helpers ---------- */
@@ -1356,6 +1357,7 @@ function addSkillMarks(q, rnd){
     p.guide = p.guide.concat([(U.alt ? U.alt + ' ' : '') + 'Do not accept strings of base units (such as kg m<sup>2</sup> s<sup>−3</sup>). The unit mark is independent of the numerical answer.']); }
 }
 const ENGINE = { INEXACT, STATS, genOnly, disp, stdForm, sfCount, sfRange, unitOk, sfOk, normUnit, SI_UNITS, makeQuestion, checkAnswer, TEMPLATES, TOPICS, solve, sig, ansStr, Circuit };
+if (typeof SFRULES !== "undefined") SFRULES.wrap(ENGINE);   // say how many significant figures; one more for "show that"
 if (typeof module !== 'undefined') module.exports = ENGINE;
 
 </script>

@@ -13,7 +13,9 @@ part1 = re.sub(r'<nav class="nav" id="nav"[^>]*></nav><span class="bar-ctx" id="
 part1 = part1.replace('Physics Homework</span>', 'Physics Revision</span>', 1).replace('<span class="tag">Preview · not on the live site</span>', '<span class="tag">Progress saved on this device</span>')
 part1 = part1.replace('<title>Physics Revision (preview)</title>', '<title>Physics Revision</title>')
 js = ''.join(open(os.path.join(here, f)).read() + '\n' for f in order)
-js += "route(); toHost({ type: 'ready' }); if (EMBED) setTimeout(() => { if (!P_READY){ P_READY = true; route(); } }, 5000);\n"
+# Inside the platform the page waits for the student's progress before showing anything, so a save can never replace their
+# progress with a blank one. It asks again every second in case the first message was missed.
+js += "route(); toHost({ type: 'ready' }); if (EMBED){ let asks = 0; const ask = setInterval(() => { if (P_READY || ++asks > 120) return clearInterval(ask); toHost({ type: 'ready' }); }, 1000); }\n"
 open(os.path.join(out, 'revise.html'), 'w').write(part1 + '<script>\n' + js + '</script></body></html>\n')
 # the topic index, read from the same sources
 node = r"""

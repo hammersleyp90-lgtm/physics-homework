@@ -62,6 +62,7 @@ window.addEventListener('resize', ppFit);
 function screenPastPapers(){
   stopExamWatch(); app.replaceChildren(); window.scrollTo(0, 0);
   PP.frame = h('iframe', { class: 'ppframe', title: 'Past Papers', src: 'pastpapers.html' });
-  app.append(topbar(whoAmI(), null, 'papers'), PP.frame);
+  const f = PP.frame; f.addEventListener('load', () => { frameLoaded(f); ppFit(); });
+  app.append(topbar(whoAmI(), null, 'papers'), frameLoading(f, 'past papers'), f);
   ppFit(); setTimeout(ppFit, 300);
 }

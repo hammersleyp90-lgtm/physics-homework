@@ -201,7 +201,7 @@ T.UN5 = R => {
   return { stem: `The number of significant figures in a result should match the precision of the data used to calculate it.`,
     parts: [
       ...sf.map(([s, n]) => text(`State the number of significant figures in the value ${s}.`, 1, `${n} ✓`)),
-      calc(`A trolley travels ${d} m in ${t} s.<br>Calculate its average speed. Give your answer to an appropriate number of significant figures.`, 2, v, MS1, `${eq(`${d} / ${t} = ${N(v, 4)} ${MS1}`)} ✓<br>${eq(`= ${N(v, 2)} ${MS1}`)} to 2 significant figures ✓`, { show: N(v, 2) }),
+      calc(`A trolley travels ${d} m in ${t} s.<br>Calculate its average speed. Give your answer to 2 significant figures.`, 2, v, MS1, `${eq(`${d} / ${t} = ${N(v, 4)} ${MS1}`)} ✓<br>${eq(`= ${N(v, 2)} ${MS1}`)} to 2 significant figures ✓`, { show: N(v, 2) }),
       text('Explain your choice of the number of significant figures.', 1, `The time is given to only 2 significant figures, so the answer cannot be more precise than that ✓`)
     ] };
 };

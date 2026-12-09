@@ -66,7 +66,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 window.addEventListener('message', e => {
   const f = RV.frame, m = e.data;
   if (e.origin !== location.origin || !m || !m.rev || !f || !f.isConnected || e.source !== f.contentWindow) return;
-  if (m.type === 'ready') f.contentWindow.postMessage({ rev: true, type: 'init', P: rvMine() }, location.origin);
+  if (m.type === 'ready'){ f.contentWindow.postMessage({ rev: true, type: 'init', P: rvMine() }, location.origin); frameLoaded(f); }
   else if (m.type === 'save') rvSave(m.P);
   else if (m.type === 'h' && m.h > 0) f.style.height = Math.max(320, m.h) + 'px';
   else if (m.type === 'top') window.scrollTo(0, 0);
@@ -83,9 +83,32 @@ function rvNav(cur){
 function screenRevise(start){
   stopExamWatch(); app.replaceChildren(); window.scrollTo(0, 0);
   RV.frame = h('iframe', { class: 'revframe', title: 'Revise a topic', src: 'revise.html' + (start ? '#' + start : '') });
-  app.append(topbar(whoAmI(), null, 'revise'), RV.frame);
+  app.append(topbar(whoAmI(), null, 'revise'), frameLoading(RV.frame, 'revision pages'), RV.frame);
 }
-
+// While a big page (revision, past papers) loads in its frame, say so: on a slow connection it can take a while, and a
+// blank space that ignores taps looks broken. The message goes once the page is ready; after a while it says more.
+function frameLoading(f, what){
+  const msg = h('span', {}, `Loading the ${what}…`), extra = h('span', { class: 'muted small' }), box = h('div', { class: 'card frameload', role: 'status' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), h('div', {}, msg, h('br'), extra));
+  f._load = box; f.classList.add('loading');
+  const t1 = setTimeout(() => { if (box.isConnected) extra.textContent = 'Still loading. On a slow connection this can take up to a minute the first time; after that it opens straight away.'; }, 8000);
+  const t2 = setTimeout(() => { if (box.isConnected){ extra.textContent = 'This is taking a long time. Check your internet connection, then try again.'; box.append(h('button', { type: 'button', class: 'ghost', onclick: () => { f.src = f.src; extra.textContent = ''; } }, 'Try again')); } }, 45000);
+  f._loadTimers = [t1, t2];
+  return box;
+}
+function frameLoaded(f){ if (!f || !f._load) return; f._load.remove(); f._load = null; f.classList.remove('loading'); (f._loadTimers || []).forEach(clearTimeout); }
+// fetch the revision pages quietly after a student has been on Home for a little while, so they are usually already
+// there when Revise a topic is opened. Not straight away (it would compete with whatever they open next), not if they
+// leave Home first, and not on very slow connections or with data saving on.
+let rvPrefetched = false, rvPrefetchTimer = null;
+function rvPrefetch(){
+  clearTimeout(rvPrefetchTimer);
+  const c = navigator.connection || {};
+  if (rvPrefetched || c.saveData || /(^|-)2g$/.test(c.effectiveType || '')) return;
+  rvPrefetchTimer = setTimeout(() => {
+    if (rvPrefetched || !document.querySelector('.ht-hero')) return;          // only while Home is still showing
+    rvPrefetched = true; const l = document.createElement('link'); l.rel = 'prefetch'; l.href = 'revise.html'; document.head.append(l);
+  }, 10000);
+}
 /* ---- the student's own marks by sub-topic, from every homework (their locked self-marks, as on their results) ---- */
 function rvMyMarks(rows){
   const g = {};
@@ -114,6 +137,7 @@ function htHomeLine(todo, next, weak){
   return HT.speak(mood, line, 104, { zap: mood === 'wink' });
 }
 function screenStudentHome(){
+  rvPrefetch();
   stopExamWatch();
   if (fresh('student', screenStudentHome)) return;
   app.replaceChildren(); window.scrollTo(0, 0);
