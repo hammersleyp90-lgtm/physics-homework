@@ -1,5 +1,7 @@
 # Physics homework platform
 
+**© 2026 Phill Hammersley. All rights reserved.** This is private software: see `LICENSE`. It may not be copied, reused or redistributed without permission.
+
 A static site on GitHub Pages (`index.html`, the `bank-*.js` question banks and `config.js`), with student work,
 classes and accounts stored in a Supabase database.
 
@@ -70,6 +72,18 @@ Teachers have a yellow **Student view** button in the top bar. It shows the stud
 - **Back to teacher view** in the yellow strip, or refreshing the page, returns to the teacher's own view, still signed in.
 
 The code is in `student-view.js`.
+
+## Publishing and privacy
+
+The repository is private. The live site is not published straight from these files: on every change to `main`,
+`.github/workflows/publish.yml` runs `tools/site-build/build.mjs`, which copies only the files the site loads into
+`_site`, compresses every script and page (shortened names, no comments or spacing) and adds the copyright line, then
+publishes that. Build sources (`revision/`, `pastpapers/`), `supabase/`, `tools/`, tests and this README are never
+published. To check a build locally: `npm ci --prefix tools/site-build && node tools/site-build/build.mjs . _site`.
+
+Anything a browser runs has to be downloaded, so the published pages can still be saved; the compression makes them
+hard to read and adapt, and the copyright notice (`LICENSE`, and the line at the foot of every page) says they may not
+be reused. Student data and logins are only in the database, behind the login-checked functions.
 
 ## Drawing pads
 

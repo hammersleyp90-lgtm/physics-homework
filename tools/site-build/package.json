@@ -1,0 +1,10 @@
+{
+  "name": "hammertime-site-build",
+  "private": true,
+  "description": "Builds the published (compressed) copy of HammerTime Physics into _site",
+  "type": "module",
+  "dependencies": {
+    "html-minifier-terser": "7.2.0",
+    "terser": "5.36.0"
+  }
+}

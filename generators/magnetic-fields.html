@@ -89,6 +89,7 @@ ol.parts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;g
 #summary{margin-left:auto;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
 #code{width:8.5em;background:var(--paper);border:1.5px solid var(--rule);border-radius:8px;padding:6px 8px}
 @media (max-width:480px){ .part-head{grid-template-columns:2em 1fr} .marks{grid-column:2;justify-self:end} .answer,.written,.ms{margin-left:0} .eq{white-space:normal} }
+.copyline{max-width:1100px;margin:28px auto 18px;padding:0 16px;text-align:center;font-size:.78rem;color:#6b6592;opacity:.85}
 </style>
 </head>
 <body>
@@ -1479,5 +1480,7 @@ const optText = h => String(h).replace(/<sup>(.*?)<\/sup>/g, (m, s) => uni(s, SU
 })();
 
 </script>
+<footer class="copyline">© 2026 Phill Hammersley. HammerTime Physics. All rights reserved. Not to be copied, shared or reused without permission.</footer>
+<script>if (window.top !== window) { const c = document.querySelector(".copyline"); if (c) c.remove(); }</script>
 </body>
 </html>
