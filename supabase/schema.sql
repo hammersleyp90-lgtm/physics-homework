@@ -498,13 +498,39 @@ begin
                         from hw.rows r), '[]'::jsonb));
 end $$;
 
--- the records for a list of [collection, key] pairs (the page asks for about 1 MB at a time)
-create or replace function public.hw_staff_rows(p_token text, p_keys jsonb) returns jsonb
+-- Students' drawings make up almost all of the stored data, so the teacher page first loads every piece of work
+-- without them ("lite": each part's strokes become [] plus inkN, the number of strokes left out, and the row gets
+-- _lite: true) and fetches the drawings only for the work it is about to show.
+create or replace function hw.work_lite(d jsonb) returns jsonb
+language sql immutable set search_path = '' as $$
+  select case when exists (select 1 from jsonb_each(case when jsonb_typeof(d -> 'parts') = 'object' then d -> 'parts' else '{}'::jsonb end) e(k, v)
+                           where jsonb_typeof(v -> 'strokes') = 'array' and jsonb_array_length(v -> 'strokes') > 0)
+    then jsonb_set(d, '{parts}', (select jsonb_object_agg(k, case when jsonb_typeof(v -> 'strokes') = 'array' and jsonb_array_length(v -> 'strokes') > 0
+                                                              then v || jsonb_build_object('strokes', '[]'::jsonb, 'inkN', jsonb_array_length(v -> 'strokes'))
+                                                              else v end)
+                                   from jsonb_each(d -> 'parts') e(k, v))) || '{"_lite": true}'::jsonb
+    else d end
+$$;
+-- a lite piece of work saved back by the teacher page keeps the drawings already stored
+create or replace function hw.work_merge(n jsonb, o jsonb) returns jsonb
+language sql immutable set search_path = '' as $$
+  select case when coalesce(n ->> '_lite', '') <> 'true' then n
+    else jsonb_set(n - '_lite', '{parts}', coalesce((select jsonb_object_agg(k, case when v ? 'inkN'
+                                                                  then (v - 'inkN') || jsonb_build_object('strokes', coalesce(o #> array['parts', k, 'strokes'], '[]'::jsonb))
+                                                                  else v end)
+                                                   from jsonb_each(case when jsonb_typeof(n -> 'parts') = 'object' then n -> 'parts' else '{}'::jsonb end) e(k, v)), '{}'::jsonb))
+    end
+$$;
+
+-- the records for a list of [collection, key] pairs (the page asks for about 1 MB at a time); p_lite leaves out drawings
+drop function if exists public.hw_staff_rows(text, jsonb);
+create or replace function public.hw_staff_rows(p_token text, p_keys jsonb, p_lite boolean default false) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare l text := hw.who(p_token, 'staff');
 begin
   if jsonb_typeof(p_keys) <> 'array' or jsonb_array_length(p_keys) > 500 then raise exception 'bad_keys'; end if;
-  return coalesce((select jsonb_agg(jsonb_build_array(r.coll, r.key, (extract(epoch from r.updated) * 1000000)::bigint::text, r.data))
+  return coalesce((select jsonb_agg(jsonb_build_array(r.coll, r.key, (extract(epoch from r.updated) * 1000000)::bigint::text,
+                                                      case when p_lite and r.coll = 'work' then hw.work_lite(r.data) else r.data end))
                      from hw.rows r join jsonb_array_elements(p_keys) x on r.coll = x ->> 0 and r.key = x ->> 1), '[]'::jsonb);
 end $$;
 
@@ -518,7 +544,9 @@ begin
     raise exception 'not_allowed';
   end if;
   insert into hw.rows (coll, key, data)
-  select x ->> 'c', x ->> 'k', x -> 'd' from jsonb_array_elements(coalesce(p_put, '[]'::jsonb)) x
+  select x ->> 'c', x ->> 'k', case when x ->> 'c' = 'work' then hw.work_merge(x -> 'd', o.data) else x -> 'd' end
+    from jsonb_array_elements(coalesce(p_put, '[]'::jsonb)) x
+    left join hw.rows o on o.coll = x ->> 'c' and o.key = x ->> 'k'
    where x ->> 'c' not in ('era', 'rev', 'pp')      -- students' extended-response answers, revision progress and past paper attempts are only written by their own functions
   on conflict (coll, key) do update set data = excluded.data, updated = now();
   delete from hw.rows r using jsonb_array_elements(coalesce(p_del, '[]'::jsonb)) x
@@ -611,7 +639,7 @@ begin
   foreach f in array array[
     'hw_status()', 'hw_logout(text)',
     'hw_student_login(text, text)', 'hw_student_load(text)', 'hw_student_save(text, text, jsonb)',
-    'hw_setup_admin(text, text, text, text)', 'hw_staff_login(text, text)', 'hw_staff_load(text)', 'hw_staff_index(text)', 'hw_staff_rows(text, jsonb)',
+    'hw_setup_admin(text, text, text, text)', 'hw_staff_login(text, text)', 'hw_staff_load(text)', 'hw_staff_index(text)', 'hw_staff_rows(text, jsonb, boolean)',
     'hw_staff_sync(text, jsonb, jsonb)', 'hw_staff_password(text, text, text)',
     'hw_staff_create(text, text, text, text, boolean)', 'hw_staff_reset(text, text, text)',
     'hw_staff_set_admin(text, text, boolean)', 'hw_staff_delete(text, text)', 'hw_checker_login(text)', 'hw_exam_start(text, text)',

@@ -530,7 +530,8 @@ const CFG = window.HW_CONFIG || {};
 let DB = { v: 4, students: {}, classes: {}, packs: {}, staff: {}, checks: {}, custom: {}, er: {}, era: {}, rev: {}, pp: {} };
 let SESSION = null;                       // { kind: 'student' | 'staff', token }
 try { SESSION = JSON.parse(sessionStorage.getItem('hw-session') || 'null'); } catch (e) {}
-function setSession(x){ if (!x || !SESSION || x.token !== SESSION.token){ try { SROWS.clear(); } catch (e) {} }   // a new login starts with an empty copy
+let GEN = 0;                              // goes up with every login or logout, so loading left over from an earlier login stops
+function setSession(x){ if (!x || !SESSION || x.token !== SESSION.token){ GEN++; try { SROWS.clear(); } catch (e) {} }   // a new login starts with an empty copy
   SESSION = x; try { x ? sessionStorage.setItem('hw-session', JSON.stringify(x)) : sessionStorage.removeItem('hw-session'); } catch (e) {} }
 async function rpc(fn, args, keepalive){
   if (SESSION && SESSION.preview) throw Object.assign(new Error('preview'), { preview: true });   // student view never talks to the database
@@ -616,25 +617,75 @@ window.addEventListener('pagehide', () => { if (pending) sync(true); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && pending) sync(true); });
 window.addEventListener('beforeunload', e => { if (pending || toastEl){ sync(true); e.preventDefault(); e.returnValue = ''; } });
 // Teacher data arrives in pieces: an index of every record with a change stamp, then only the records that are new or
-// changed since this page last had them, about 1 MB per request and three requests at a time. The first load fetches
-// everything that way; later refreshes are usually tiny.
+// changed since this page last had them, in small requests two at a time. Students' drawings are left out ("lite"
+// work, about 3% of the size); ensureInk() fetches them just before a screen shows that work. A request that fails
+// is tried again a few times before the load gives up, and only one load runs at a time.
 const SROWS = new Map();                  // the page's copy of each record: 'coll\u0001key' -> { u: change stamp, d: data }
-async function staffFetch(){
-  const idx = await rpc('hw_staff_index', { p_token: SESSION.token });
-  const live = new Set(), want = [];
-  idx.rows.forEach(([c, k, u, n]) => { if (c === 'pp') return;   // students' past paper attempts (with their drawings) are large and not shown to teachers yet
-    const key = c + SEP + k; live.add(key); const have = SROWS.get(key); if (!have || have.u !== u) want.push([c, k, +n || 0]); });
-  for (const key of [...SROWS.keys()]) if (!live.has(key)) SROWS.delete(key);
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function rpcRetry(fn, args, gen){   // for reads only: busy-server errors are tried again, a lost login is not
+  for (let i = 0; ; i++){
+    if (gen != null && gen !== GEN) throw Object.assign(new Error('stale'), { stale: true });
+    try { return await rpc(fn, args); }
+    catch (e) { if (e.session || e.preview || i >= 3) throw e; await pause(700 * 2 ** i + Math.random() * 400); }
+  }
+}
+async function fetchRows(keys, lite, gen, onStep){
   const batches = []; let cur = [], size = 0;
-  want.forEach(([c, k, n]) => { if (cur.length && (size + n > 1e6 || cur.length >= 200)){ batches.push(cur); cur = []; size = 0; } cur.push([c, k]); size += n; });
+  keys.forEach(([c, k, n]) => { if (cur.length && (size + n > (lite ? 4e6 : 6e5) || cur.length >= 150)){ batches.push(cur); cur = []; size = 0; } cur.push([c, k]); size += n; });
   if (cur.length) batches.push(cur);
-  let next = 0;
-  const worker = async () => { while (next < batches.length){ const b = batches[next++];
-    (await rpc('hw_staff_rows', { p_token: SESSION.token, p_keys: b })).forEach(([c, k, u, d]) => SROWS.set(c + SEP + k, { u, d })); } };
-  await Promise.all([worker(), worker(), worker()]);
-  // build the page's data from fresh copies, so edits on the page never change the stored copy
-  dbFromRows([...SROWS].map(([key, v]) => { const j = key.indexOf(SEP); return { c: key.slice(0, j), k: key.slice(j + 1), d: JSON.parse(JSON.stringify(v.d)) }; }), idx.staff);
-  return idx;
+  let next = 0, done = 0, bad = null;
+  const worker = async () => { while (!bad && next < batches.length){ const b = batches[next++];
+    try { const rows = await rpcRetry('hw_staff_rows', { p_token: SESSION.token, p_keys: b, p_lite: !!lite }, gen);
+      if (gen !== GEN) throw Object.assign(new Error('stale'), { stale: true });
+      rows.forEach(([c, k, u, d]) => SROWS.set(c + SEP + k, { u, d })); }
+    catch (e) { bad = bad || e; return; }
+    done++; if (onStep) onStep(done, batches.length); } };
+  await Promise.all([worker(), worker()]);
+  if (bad) throw bad;
+}
+let STAFF_FETCH = null, LOADSTEP = null; // LOADSTEP(done, total): shows loading progress on whatever screen is waiting
+function staffFetch(){
+  if (STAFF_FETCH && STAFF_FETCH.gen === GEN) return STAFF_FETCH;
+  const gen = GEN, p = (async () => {
+    const idx = await rpcRetry('hw_staff_index', { p_token: SESSION.token }, gen);
+    const live = new Set(), want = [];
+    idx.rows.forEach(([c, k, u, n]) => { if (c === 'pp') return;   // students' past paper attempts (with their drawings) are large and not shown to teachers yet
+      const key = c + SEP + k; live.add(key); const have = SROWS.get(key); if (!have || have.u !== u) want.push([c, k, c === 'work' ? Math.min(+n || 0, 30000) : +n || 0]); });
+    for (const key of [...SROWS.keys()]) if (!live.has(key)) SROWS.delete(key);
+    await fetchRows(want, true, gen, (a, b) => { if (LOADSTEP) LOADSTEP(a, b); });
+    if (gen !== GEN) throw Object.assign(new Error('stale'), { stale: true });
+    // build the page's data from fresh copies, so edits on the page never change the stored copy
+    dbFromRows([...SROWS].map(([key, v]) => { const j = key.indexOf(SEP); return { c: key.slice(0, j), k: key.slice(j + 1), d: JSON.parse(JSON.stringify(v.d)) }; }), idx.staff);
+    return idx;
+  })();
+  p.gen = gen; STAFF_FETCH = p;
+  p.then(() => {}, () => {}).then(() => { if (STAFF_FETCH === p) STAFF_FETCH = null; });
+  return p;
+}
+// Fetch the drawings for the pieces of work a screen is about to show. test(key) picks the work keys ('login|hwId').
+const inkMissing = test => SESSION && SESSION.kind === 'staff' && !SESSION.preview ? [...SROWS].filter(([key, v]) => key.startsWith('work' + SEP) && v.d && v.d._lite && test(key.slice(5))).map(([key]) => key.slice(5)) : [];
+async function ensureInk(keys){
+  if (!keys.length) return;
+  const gen = GEN;
+  await fetchRows(keys.map(k => ['work', k, 30000]), false, gen);
+  keys.forEach(k => { const v = SROWS.get('work' + SEP + k); if (!v || !v.d || v.d._lite) return;
+    const i = k.indexOf('|'), st = DB.students[k.slice(0, i)]; if (!st) return;
+    const id = k.slice(i + 1), full = JSON.parse(JSON.stringify(v.d)), cur = st.work && st.work[id], bk = 'work' + SEP + k;
+    if (!cur || JSON.stringify(cur) === BASE.get(bk)){ (st.work = st.work || {})[id] = full; BASE.set(bk, JSON.stringify(full)); return; }
+    // changed on this page and not saved yet: keep those changes and add the drawings
+    delete cur._lite; for (const pid in cur.parts || {}){ const p = cur.parts[pid]; if (p && 'inkN' in p){ delete p.inkN; p.strokes = (full.parts && full.parts[pid] && full.parts[pid].strokes) || []; } }
+    BASE.set(bk, JSON.stringify(full)); pending = true; });
+}
+// A teacher screen that shows students' drawings calls this first; it returns true if it is loading them and will call again().
+function needInk(test, again, back){
+  const keys = inkMissing(test); if (!keys.length) return false;
+  const msg = h('p', { class: 'muted', role: 'status' }, 'Loading students’ drawings…');
+  app.replaceChildren(msg);
+  ensureInk(keys).then(again, e => { if (e.stale) return; if (e.session) return sessionLost();
+    app.replaceChildren(h('div', { class: 'card stack', style: 'max-width:30rem' },
+      h('p', { class: 'err', role: 'alert', style: 'margin:0' }, 'The drawings didn’t load. The server may be busy, so wait a moment and try again.'),
+      h('div', { class: 'io-row' }, h('button', { type: 'button', class: 'primary', onclick: again }, 'Try again'), back ? h('button', { type: 'button', class: 'ghost', onclick: back }, 'Back') : null))); });
+  return true;
 }
 async function reload(){                  // fetch the latest from the server (after saving anything still waiting)
   clearTimeout(saveTimer); await sync(); if (toastEl) return false;
@@ -965,7 +1016,7 @@ const qTitle = n => h('h2', { 'aria-label': 'Question ' + n }, 'Question', h('sp
 const whyBox = why => h('div', { class: 'why' }, h('b', {}, 'Why this question: '), why);
 const figsFor = Q => h('div', { class: 'figs' }, Q.figs.map((f, j) => h('figure', {}, h('figcaption', {}, `Figure ${j + 1}`), h('div', { class: 'fig', html: f }))));
 // one question on screen at a time: numbered buttons plus previous / next
-function qState(Q, w){ const ps = Q.parts.map(P => w.parts[P.id]); return ps.some(x => x.redo) ? 'redo' : ps.every(x => x.markLocked) ? 'done' : ps.some(x => x.locked || x.text.trim() || x.strokes.length) ? 'prog' : ''; }
+function qState(Q, w){ const ps = Q.parts.map(P => w.parts[P.id]); return ps.some(x => x.redo) ? 'redo' : ps.every(x => x.markLocked) ? 'done' : ps.some(x => x.locked || x.text.trim() || x.strokes.length || x.inkN) ? 'prog' : ''; }
 function pager(go, stateOf){
   return h('nav', { class: 'qnav', 'aria-label': 'Questions' }, HW.questions.map((Q, i) => { const st = stateOf(Q);
     return h('button', { type: 'button', class: 'qchip ' + st, 'aria-current': i === CURQ ? 'true' : null, 'aria-label': `Question ${i + 1}` + (st === 'done' ? ', finished' : st === 'redo' ? ', needs attention' : ''), onclick: () => go(i) }, (st === 'done' ? '✓ ' : st === 'redo' ? '⚑ ' : '') + (i + 1)); }));
@@ -1394,8 +1445,20 @@ const pwInput = (id, ac) => h('input', { class: 'inp', id, type: 'password', aut
 const field = (id, label, input) => h('div', {}, h('label', { class: 'lab', for: id }, label), input);
 
 async function startStaff(token){
-  setSession({ kind: 'staff', token }); await reload();
-  STAFF.mustChange ? screenStaffPassword(true) : screenTeacher();
+  setSession({ kind: 'staff', token });
+  staffLoading(() => STAFF.mustChange ? screenStaffPassword(true) : screenTeacher());
+}
+// Loading the teacher's classes, with progress. If the server is busy the teacher stays logged in and can try again.
+function staffLoading(then){
+  const gen = GEN, bar = h('progress', { max: 1, value: 0, style: 'width:100%' }), msg = h('p', { class: 'muted', role: 'status', style: 'margin:0' }, 'Loading your classes…');
+  app.replaceChildren(h('div', { class: 'card stack', style: 'max-width:30rem' }, msg, bar));
+  LOADSTEP = (a, b) => { if (gen !== GEN) return; bar.max = b; bar.value = a; msg.textContent = `Loading your classes… ${Math.round(100 * a / b)}%`; };
+  reload().then(() => { LOADSTEP = null; if (gen === GEN) then(); }, e => { LOADSTEP = null; if (e.stale || gen !== GEN) return;
+    if (e.session){ setSession(null); screenStaffLogin(); return; }
+    app.replaceChildren(h('div', { class: 'card stack', style: 'max-width:30rem' },
+      h('p', { class: 'err', role: 'alert', style: 'margin:0' }, 'You’re logged in, but your classes didn’t finish loading. The server may be busy, so wait a moment and try again.'),
+      h('div', { class: 'io-row' }, h('button', { type: 'button', class: 'primary', onclick: () => staffLoading(then) }, 'Try again'),
+        h('button', { type: 'button', class: 'ghost', onclick: () => { rpc('hw_logout', { p_token: SESSION.token }).catch(() => {}); setSession(null); screenStaffLogin(); } }, 'Log out')))); });
 }
 function loginHint(input){                  // shows the login name a typed name will give, so nobody is surprised later
   const out = h('p', { class: 'muted', style: 'margin:0' });
@@ -1434,11 +1497,13 @@ function screenStaffLogin(){
     const lg = h('input', { class: 'inp', id: 'sl', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', placeholder: 'e.g. p.hammersley' }), pw = pwInput('sp', 'current-password');
     holder.replaceChildren(h('form', { class: 'card stack', style: 'max-width:28rem', onsubmit: async e => {
       e.preventDefault();
+      const btn = e.target.querySelector('button[type=submit]'); if (btn.disabled) return;
+      btn.disabled = true; btn.textContent = 'Logging in…'; err.textContent = '';
       try {
         const r = await rpc('hw_staff_login', { p_login: lg.value.trim().toLowerCase(), p_pw: pw.value });
-        if (r.error) return err.textContent = r.error === 'locked' ? 'Too many wrong tries. Wait 10 minutes, then try again.' : 'That login name and password don’t match.';
+        if (r.error){ btn.disabled = false; btn.textContent = 'Log in'; return err.textContent = r.error === 'locked' ? 'Too many wrong tries. Wait 10 minutes, then try again.' : 'That login name and password don’t match.'; }
         await startStaff(r.token);
-      } catch (x) { err.textContent = netErr; }
+      } catch (x) { btn.disabled = false; btn.textContent = 'Log in'; err.textContent = netErr; }
     } },
       h('h1', { style: 'margin:0' }, 'Teacher login'), field('sl', 'Login name', lg), field('sp', 'Password', pw), err,
       h('div', {}, h('button', { class: 'primary', type: 'submit' }, 'Log in')),
@@ -1832,6 +1897,7 @@ function screenPreview(cls, hw, back){
 }
 
 function screenResults(cls, hw){
+  if (needInk(k => k.endsWith('|' + hw.id) && ((DB.students[k.slice(0, k.indexOf('|'))] || {}).classIds || []).includes(cls.id), () => screenResults(cls, hw), () => screenClass(cls))) return;
   setHW(hw);
   app.replaceChildren();
   app.append(tbar(cls.name, () => screenClass(cls), '← ' + cls.name));
@@ -1967,6 +2033,7 @@ function overnightCard(classes){
       : h('p', { class: 'ok', style: 'margin:0' }, '✓ Nothing flagged. Students’ self-marking matched Claude’s.'));
 }
 function screenTeacherStudent(st, cls){
+  if (needInk(k => k === st.key + '|' + HW.id, () => screenTeacherStudent(st, cls), () => screenResults(cls, HW))) return;
   app.replaceChildren();
   const w = workFor(st), s = stats(w);
   app.append(tbar(`${st.name} · self-marked ${s.score}/${TOTAL}`, () => screenResults(cls, HW), '← Back to results'));
@@ -2536,8 +2603,9 @@ function createDemoClass(){
   if (!CFG.url){ app.append(h('p', { class: 'err' }, 'The site isn’t connected to its database yet (config.js is missing).')); return; }
   if (!SESSION) return screenLogin();
   LOADED_AT = 0; app.replaceChildren(h('p', { class: 'muted', role: 'status' }, 'Loading…'));
-  reload().then(() => SESSION.kind === 'student' ? screenStudentHome() : STAFF.mustChange ? screenStaffPassword(true) : screenTeacher(),
-    () => { setSession(null); screenLogin(); });
+  const go = () => SESSION.kind === 'student' ? screenStudentHome() : STAFF.mustChange ? screenStaffPassword(true) : screenTeacher();
+  if (SESSION.kind === 'staff') return staffLoading(go);
+  reload().then(go, () => { setSession(null); screenLogin(); });
 })();
 </script>
 </body>
